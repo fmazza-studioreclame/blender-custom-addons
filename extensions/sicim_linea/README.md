@@ -49,6 +49,9 @@ parametri, materiali e curva di velocità.
 
 ## Novita'
 
+**1.3.1**
+- Funziona anche su Blender 5.2 (prima richiedeva la 5.3).
+
 **1.3.0**
 - *Nuova da forma*: anteprima dal vivo della curva mentre regoli i parametri.
 - I parametri restano salvati sulla curva e si modificano dal pannello: la curva si ricostruisce.
