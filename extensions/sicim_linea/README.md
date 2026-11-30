@@ -10,7 +10,11 @@ Pannello: **Viewport 3D › Sidebar (N) › SICIM Linea**. Tutti i comandi hanno
 1. Disegna il percorso con una normale curva Bezier. Il **tilt** dei punti decide la rotazione
    iniziale del nastro, il **radius** la larghezza iniziale.
    In alternativa **Nuova da forma** crea una spirale (raggio e passo iniziale/finale, giri),
-   una sinusoide (ampiezza iniziale/finale, frequenza, fase) o un cerchio/ellisse/arco.
+   una sinusoide (ampiezza iniziale/finale, frequenza, fase) o un cerchio/ellisse/arco:
+   la curva si vede già mentre regoli i parametri, e i parametri restano modificabili dopo
+   (pannello, con la curva o la linea selezionata). La linea creata su una forma è **vincolata**:
+   gli empty seguono la forma e si possono solo torcere (R Z Z) e scalare.
+   **Svincola dalla forma** li rende di nuovo liberi; **Vincola alla forma** li rimette sulla forma.
 2. Seleziona la curva → **Nuova linea dalla curva**. Viene creato un empty per ogni punto di controllo
    (collezione `SICIM_Linee/<linea>_Punti`).
 3. Da qui lavori sugli empty, in Object Mode:
@@ -44,6 +48,12 @@ sono indipendenti. *Nuova linea* con una linea già selezionata ne copia le impo
 parametri, materiali e curva di velocità.
 
 ## Novita'
+
+**1.3.0**
+- *Nuova da forma*: anteprima dal vivo della curva mentre regoli i parametri.
+- I parametri restano salvati sulla curva e si modificano dal pannello: la curva si ricostruisce.
+- Linee vincolate alla forma: posizione e direzione degli empty vengono dalla forma, resta la torsione
+  di ogni punto (anche se cambi numero di punti, tilt o sposti la curva). Pulsanti *Svincola* / *Vincola*.
 
 **1.2.0**
 - La scala dell'empty (tasto S) regola le maniglie della Bezier in quel punto.
