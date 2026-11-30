@@ -10,7 +10,7 @@ direttamente, e "Aggiorna nodi" li conserva quando ricostruisce il gruppo.
 import bpy
 
 GROUP_PREFIX = "SICIM_Linea3D_"
-NODES_VERSION = 1
+NODES_VERSION = 2
 
 # chiave -> (tipo, default)
 PARAMS = {
@@ -18,6 +18,7 @@ PARAMS = {
     "outer": ("VALUE", 36.0),
     "spessore": ("VALUE", 1.6),
     "liscia": ("INT", 20),
+    "centrale": ("BOOL", True),
     "modo": ("INT", 0),
     "inizio": ("VALUE", 1.0),
     "durata": ("VALUE", 96.0),
@@ -30,26 +31,47 @@ PARAMS = {
 A_UP = "sl_up"
 A_TENSION = "sl_tension"
 A_NRM = "sl_nrm"
+A_DIR = "sl_dir"
 
 # Fattore maniglie: con tensione 1 la curva e' morbida (vicina a un arco)
 HANDLE_K = 0.39
 
 
+
 class _B:
+    """Piccolo helper per creare nodi dentro frame ("sezioni").
+    Le coordinate passate a ``n`` sono locali alla sezione corrente."""
+
     def __init__(self, ng):
         self.ng = ng
         self.N = ng.nodes
         self.L = ng.links
+        self.frame = None
+        self.ox = self.oy = 0.0
+
+    def section(self, label, ox, oy, color=None):
+        fr = self.N.new("NodeFrame")
+        fr.label = label
+        fr.label_size = 20
+        fr.shrink = True
+        if color:
+            fr.use_custom_color = True
+            fr.color = color
+        self.frame = fr
+        self.ox, self.oy = ox, oy
+        return fr
 
     def n(self, idname, x, y, name=None, label=None, **props):
         nd = self.N.new(idname)
-        nd.location = (x, y)
         if name:
             nd.name = name
         if label:
             nd.label = label
         for k, v in props.items():
             setattr(nd, k, v)
+        if self.frame is not None:
+            nd.parent = self.frame
+        nd.location = (self.ox + x, self.oy + y)
         return nd
 
     def ln(self, a, b):
@@ -69,8 +91,7 @@ class _B:
                 self._in(nd.inputs["Scale"], b)
             else:
                 self._in(nd.inputs[1], b)
-        out = nd.outputs["Value"] if op in ("LENGTH", "DOT_PRODUCT", "DISTANCE") else nd.outputs["Vector"]
-        return out
+        return nd.outputs["Value"] if op in ("LENGTH", "DOT_PRODUCT", "DISTANCE") else nd.outputs["Vector"]
 
     def _in(self, sock, v):
         if v is None:
@@ -80,17 +101,29 @@ class _B:
         else:
             sock.default_value = v
 
-    def store(self, geo, dtype, domain, name, value, x, y):
-        nd = self.n("GeometryNodeStoreNamedAttribute", x, y, data_type=dtype, domain=domain)
+    def store(self, geo, dtype, domain, name, value, x, y, label=None):
+        nd = self.n("GeometryNodeStoreNamedAttribute", x, y, label=label, data_type=dtype, domain=domain)
         nd.inputs["Name"].default_value = name
         self.ln(geo, nd.inputs["Geometry"])
         self._in(nd.inputs["Value"], value)
         return nd.outputs["Geometry"]
 
-    def attr(self, dtype, name, x, y):
-        nd = self.n("GeometryNodeInputNamedAttribute", x, y, data_type=dtype)
+    def attr(self, dtype, name, x, y, label=None):
+        nd = self.n("GeometryNodeInputNamedAttribute", x, y, label=label, data_type=dtype)
         nd.inputs["Name"].default_value = name
         return nd.outputs["Attribute"]
+
+    def resample_length(self, geo, length, x, y, label=None):
+        nd = self.n("GeometryNodeResampleCurve", x, y, label=label)
+        nd.inputs["Mode"].default_value = "Length"
+        nd.inputs["Length"].default_value = length
+        self.ln(geo, nd.inputs["Curve"])
+        return nd.outputs["Curve"]
+
+    def reroute(self, sock, x, y, label=None):
+        nd = self.n("NodeReroute", x, y, label=label)
+        self.ln(sock, nd.inputs[0])
+        return nd.outputs[0]
 
 
 def _ensure_interface(ng):
@@ -101,12 +134,27 @@ def _ensure_interface(ng):
         ng.interface.new_socket("Geometry", in_out="OUTPUT", socket_type="NodeSocketGeometry")
 
 
-def _resample_length(b, geo, length, x, y, label=None):
-    nd = b.n("GeometryNodeResampleCurve", x, y, label=label)
-    nd.inputs["Mode"].default_value = "Length"
-    nd.inputs["Length"].default_value = length
-    b.ln(geo, nd.inputs["Curve"])
-    return nd.outputs["Curve"]
+# Colori dei frame (RGB, toni scuri leggibili nel node editor)
+C_PARAM = (0.30, 0.22, 0.10)
+C_INPUT = (0.12, 0.22, 0.32)
+C_CALC = (0.16, 0.16, 0.24)
+C_TIME = (0.26, 0.14, 0.20)
+C_MESH = (0.12, 0.26, 0.16)
+C_OUT = (0.22, 0.22, 0.22)
+
+PARAM_LABELS = {
+    "mid": "Fascia centrale (cm, meta')",
+    "outer": "Bordo esterno (cm, meta')",
+    "spessore": "Spessore",
+    "liscia": "Liscia orientamento (iterazioni)",
+    "centrale": "Includi fascia centrale",
+    "modo": "Modo: 0 Disegna 1 Scia 2 Disegna+cancella 3 Manuale",
+    "inizio": "Fotogramma inizio",
+    "durata": "Durata (fotogrammi)",
+    "scia": "Lunghezza scia (0-1)",
+    "start": "Start manuale (0-1)",
+    "end": "End manuale (0-1)",
+}
 
 
 def build(ng, collection=None, mat_esterno=None, mat_interno=None):
@@ -117,100 +165,115 @@ def build(ng, collection=None, mat_esterno=None, mat_interno=None):
     ng["sicim_nodes_version"] = NODES_VERSION
     b = _B(ng)
 
-    gout = b.n("NodeGroupOutput", 4200, 0)
-    b.n("NodeGroupInput", -2600, 400)
-
-    # ---------- parametri ----------
+    # ================================================================ 0. PARAMETRI
+    b.section("0 · PARAMETRI — modificali dal pannello N › SICIM Linea", -3400, 600, C_PARAM)
     P = {}
     y = 0
     for key, (kind, default) in PARAMS.items():
+        lab = PARAM_LABELS[key]
         if kind == "VALUE":
-            nd = b.n("ShaderNodeValue", -2600, y, name="PAR_" + key, label=key)
+            nd = b.n("ShaderNodeValue", 0, y, name="PAR_" + key, label=lab)
             nd.outputs[0].default_value = default
-            P[key] = nd.outputs[0]
+        elif kind == "BOOL":
+            nd = b.n("FunctionNodeInputBool", 0, y, name="PAR_" + key, label=lab, boolean=default)
         else:
-            nd = b.n("FunctionNodeInputInt", -2600, y, name="PAR_" + key, label=key, integer=default)
-            P[key] = nd.outputs[0]
-        y -= 90
+            nd = b.n("FunctionNodeInputInt", 0, y, name="PAR_" + key, label=lab, integer=default)
+        nd.width = 260
+        P[key] = nd.outputs[0]
+        y -= 110
 
-    # ---------- punti (empty) -> curva ----------
-    ci = b.n("GeometryNodeCollectionInfo", -2300, 800, name="PAR_punti", label="Punti", transform_space="RELATIVE")
+    # ================================================================ 1. PUNTI -> CURVA
+    b.section("1 · PUNTI → CURVA — gli empty (ordinati per nome) diventano i punti di una Bezier. "
+              "Asse Z (freccia) = direzione della curva, asse Y = faccia, scala X = larghezza, scala Y = tensione", -2950, 1500, C_INPUT)
+    ci = b.n("GeometryNodeCollectionInfo", 0, 0, name="PAR_punti", label="Empty della linea", transform_space="RELATIVE")
     ci.inputs["Separate Children"].default_value = True
     ci.inputs["Reset Children"].default_value = False
     if collection is not None:
         ci.inputs["Collection"].default_value = collection
-
-    rot = b.n("GeometryNodeInputInstanceRotation", -2300, 600)
-    rv = b.n("FunctionNodeRotateVector", -2100, 600)
-    rv.inputs["Vector"].default_value = (0.0, 0.0, 1.0)
+    rot = b.n("GeometryNodeInputInstanceRotation", 0, -260)
+    rv = b.n("FunctionNodeRotateVector", 200, -260, label="Asse Y dell'empty (faccia)")
+    rv.inputs["Vector"].default_value = (0.0, 1.0, 0.0)
     b.ln(rot.outputs["Rotation"], rv.inputs["Rotation"])
-    sc = b.n("GeometryNodeInputInstanceScale", -2300, 450)
-    sep = b.n("ShaderNodeSeparateXYZ", -2100, 450)
+    rvy = b.n("FunctionNodeRotateVector", 200, -140, label="Asse Z dell'empty (direzione)")
+    rvy.inputs["Vector"].default_value = (0.0, 0.0, 1.0)
+    b.ln(rot.outputs["Rotation"], rvy.inputs["Rotation"])
+    sc = b.n("GeometryNodeInputInstanceScale", 0, -420)
+    sep = b.n("ShaderNodeSeparateXYZ", 200, -420, label="X larghezza · Y tensione")
     b.ln(sc.outputs["Scale"], sep.inputs[0])
-
-    g = b.store(ci.outputs["Instances"], "FLOAT_VECTOR", "INSTANCE", A_UP, rv.outputs[0], -1900, 800)
-    g = b.store(g, "FLOAT", "INSTANCE", A_TENSION, sep.outputs["Y"], -1700, 800)
-    itp = b.n("GeometryNodeInstancesToPoints", -1500, 800)
+    g = b.store(ci.outputs["Instances"], "FLOAT_VECTOR", "INSTANCE", A_UP, rv.outputs[0], 420, 0, label="Salva 'up' (faccia)")
+    g = b.store(g, "FLOAT_VECTOR", "INSTANCE", A_DIR, rvy.outputs[0], 620, 0, label="Salva direzione")
+    g = b.store(g, "FLOAT", "INSTANCE", A_TENSION, sep.outputs["Y"], 820, 0, label="Salva tensione")
+    itp = b.n("GeometryNodeInstancesToPoints", 1020, 0, label="Empty → punti (raggio = larghezza)")
     b.ln(g, itp.inputs["Instances"])
     b.ln(sep.outputs["X"], itp.inputs["Radius"])
-    ptc = b.n("GeometryNodePointsToCurves", -1300, 800)
+    ptc = b.n("GeometryNodePointsToCurves", 1220, 0)
     b.ln(itp.outputs["Points"], ptc.inputs["Points"])
-    spt = b.n("GeometryNodeCurveSplineType", -1100, 800, spline_type="BEZIER")
+    spt = b.n("GeometryNodeCurveSplineType", 1420, 0, spline_type="BEZIER")
     b.ln(ptc.outputs["Curves"], spt.inputs["Curve"])
-    sht = b.n("GeometryNodeCurveSetHandles", -900, 800, handle_type="FREE")
+    sht = b.n("GeometryNodeCurveSetHandles", 1620, 0, handle_type="FREE", label="Maniglie libere")
     b.ln(spt.outputs["Curve"], sht.inputs["Curve"])
+    curve_pts = b.reroute(sht.outputs["Curve"], 1840, -40)
 
-    # maniglie calcolate dalla tensione (scala Y dell'empty)
-    idx = b.n("GeometryNodeInputIndex", -1300, 300).outputs[0]
-    pos = b.n("GeometryNodeInputPosition", -1300, 200).outputs[0]
-    dsz = b.n("GeometryNodeAttributeDomainSize", -1300, 100, component="CURVE")
+    # ================================================================ 2. MANIGLIE
+    b.section("2 · MANIGLIE — direzione = asse Z dell'empty (allineato in automatico dall'addon, libero sulle estremita'), "
+              "lunghezza = distanza × tensione × 0.39 (0 = spigolo, 1 = curva morbida)", -2950, 650, C_CALC)
+    idx = b.n("GeometryNodeInputIndex", 0, 0).outputs[0]
+    pos = b.n("GeometryNodeInputPosition", 0, -120).outputs[0]
+    dsz = b.n("GeometryNodeAttributeDomainSize", 0, -240, component="CURVE")
     b.ln(ptc.outputs["Curves"], dsz.inputs["Geometry"])
-    last = b.math("SUBTRACT", dsz.outputs["Point Count"], 1.0, -1100, 100)
-    i_prev = b.math("MAXIMUM", b.math("SUBTRACT", idx, 1.0, -1100, 300), 0.0, -900, 300)
-    i_next = b.math("MINIMUM", b.math("ADD", idx, 1.0, -1100, 200), last, -900, 200)
-    fp = b.n("GeometryNodeFieldAtIndex", -700, 300, data_type="FLOAT_VECTOR", domain="POINT")
+    last = b.math("SUBTRACT", dsz.outputs["Point Count"], 1.0, 200, -240, label="Ultimo indice")
+    i_prev = b.math("MAXIMUM", b.math("SUBTRACT", idx, 1.0, 200, 0, label="i - 1"), 0.0, 400, 0, label="Indice precedente")
+    i_next = b.math("MINIMUM", b.math("ADD", idx, 1.0, 200, -120, label="i + 1"), last, 400, -120, label="Indice successivo")
+    fp = b.n("GeometryNodeFieldAtIndex", 600, 0, data_type="FLOAT_VECTOR", domain="POINT", label="Posizione precedente")
     b.ln(pos, fp.inputs["Value"]); b.ln(i_prev, fp.inputs["Index"])
-    fn = b.n("GeometryNodeFieldAtIndex", -700, 150, data_type="FLOAT_VECTOR", domain="POINT")
+    fn = b.n("GeometryNodeFieldAtIndex", 600, -180, data_type="FLOAT_VECTOR", domain="POINT", label="Posizione successiva")
     b.ln(pos, fn.inputs["Value"]); b.ln(i_next, fn.inputs["Index"])
     prev, nxt = fp.outputs[0], fn.outputs[0]
-    direc = b.vmath("NORMALIZE", b.vmath("SUBTRACT", nxt, prev, -500, 400), None, -300, 400)
-    tens = b.attr("FLOAT", A_TENSION, -700, 0)
-    kt = b.math("MULTIPLY", tens, HANDLE_K, -500, 0)
-    d_next = b.vmath("DISTANCE", nxt, pos, -500, 250)
-    d_prev = b.vmath("DISTANCE", pos, prev, -500, 100)
-    r_len = b.math("MULTIPLY", d_next, kt, -300, 250)
-    l_len = b.math("MULTIPLY", d_prev, kt, -300, 100)
-    right = b.vmath("ADD", pos, b.vmath("SCALE", direc, r_len, -100, 300), 100, 300)
-    left = b.vmath("SUBTRACT", pos, b.vmath("SCALE", direc, l_len, -100, 150), 100, 150)
-    shl = b.n("GeometryNodeSetCurveHandlePositions", -700, 800, mode="LEFT")
-    b.ln(sht.outputs["Curve"], shl.inputs["Curve"]); b.ln(left, shl.inputs["Position"])
-    shr = b.n("GeometryNodeSetCurveHandlePositions", -500, 800, mode="RIGHT")
+    direc = b.vmath("NORMALIZE", b.attr("FLOAT_VECTOR", A_DIR, 800, 0, label="Direzione (asse Z empty)"), None, 1000, 0, label="Direzione maniglie")
+    tens = b.attr("FLOAT", A_TENSION, 600, -360, label="Tensione")
+    kt = b.math("MULTIPLY", tens, HANDLE_K, 800, -360, label="tensione × 0.39")
+    r_len = b.math("MULTIPLY", b.vmath("DISTANCE", nxt, pos, 800, -180), kt, 1000, -180, label="Lunghezza destra")
+    l_len = b.math("MULTIPLY", b.vmath("DISTANCE", pos, prev, 800, -480), kt, 1000, -400, label="Lunghezza sinistra")
+    right = b.vmath("ADD", pos, b.vmath("SCALE", direc, r_len, 1200, -100), 1400, -100, label="Maniglia destra")
+    left = b.vmath("SUBTRACT", pos, b.vmath("SCALE", direc, l_len, 1200, -300), 1400, -300, label="Maniglia sinistra")
+    shl = b.n("GeometryNodeSetCurveHandlePositions", 1600, 0, mode="LEFT")
+    b.ln(curve_pts, shl.inputs["Curve"]); b.ln(left, shl.inputs["Position"])
+    shr = b.n("GeometryNodeSetCurveHandlePositions", 1800, 0, mode="RIGHT")
     b.ln(shl.outputs["Curve"], shr.inputs["Curve"]); b.ln(right, shr.inputs["Position"])
+    # risoluzione alta: con il default (12) ogni tratto diventa una spezzata
+    # di corde lunghe e la tangente "scatta", rendendo il nastro ondulato
+    sres = b.n("GeometryNodeSetSplineResolution", 2000, 0, label="Risoluzione Bezier alta")
+    sres.inputs["Resolution"].default_value = 256
+    b.ln(shr.outputs["Curve"], sres.inputs["Curve"])
 
-    # ---------- orientamento: larghezza = Tangente x Up, poi blur ----------
-    base = _resample_length(b, shr.outputs["Curve"], 0.02, -300, 800, label="Campionamento base")
-    tan = b.n("GeometryNodeInputTangent", -300, 600).outputs[0]
-    upv = b.attr("FLOAT_VECTOR", A_UP, -300, 500)
-    w = b.vmath("NORMALIZE", b.vmath("CROSS_PRODUCT", tan, upv, -100, 600), None, 100, 600)
-    blur = b.n("GeometryNodeBlurAttribute", 300, 600, data_type="FLOAT_VECTOR", label="Liscia orientamento")
+    # ================================================================ 3. ORIENTAMENTO
+    b.section("3 · ORIENTAMENTO — larghezza del nastro = asse Y dell'empty × Tangente, "
+              "levigata e salvata PRIMA del taglio (cosi' non cambia durante l'animazione)", -600, 800, C_CALC)
+    base = b.resample_length(sres.outputs["Curve"], 0.02, 0, 0, label="Campionamento fitto (2 cm)")
+    tan = b.n("GeometryNodeInputTangent", 0, -200).outputs[0]
+    upv = b.attr("FLOAT_VECTOR", A_UP, 0, -300, label="'up' interpolato")
+    w = b.vmath("NORMALIZE", b.vmath("CROSS_PRODUCT", upv, tan, 200, -220, label="faccia × Tangente"), None, 400, -220)
+    blur = b.n("GeometryNodeBlurAttribute", 600, -220, data_type="FLOAT_VECTOR", label="Liscia orientamento")
     b.ln(w, blur.inputs["Value"]); b.ln(P["liscia"], blur.inputs["Iterations"])
-    g = b.store(base, "FLOAT_VECTOR", "POINT", A_NRM, blur.outputs[0], 500, 800)
+    oriented = b.store(base, "FLOAT_VECTOR", "POINT", A_NRM, blur.outputs[0], 800, 0, label="Salva direzione larghezza")
 
-    # ---------- tempo -> Start / End ----------
-    st = b.n("GeometryNodeInputSceneTime", -900, -900)
-    dur = b.math("MAXIMUM", P["durata"], 1.0, -700, -1000)
-    t = b.math("DIVIDE", b.math("SUBTRACT", st.outputs["Frame"], P["inizio"], -700, -900), dur, -500, -900, clamp=True)
-    fc = b.n("ShaderNodeFloatCurve", -300, -900, name="PAR_velocita", label="Velocita'")
+    # ================================================================ 4. TEMPO
+    b.section("4 · TEMPO → START / END — t = (frame - inizio) / durata, passato nella curva di velocita'. "
+              "Il Modo sceglie come t diventa il tratto visibile", -2800, -400, C_TIME)
+    st = b.n("GeometryNodeInputSceneTime", 0, 0)
+    dur = b.math("MAXIMUM", P["durata"], 1.0, 200, -160, label="Durata (min 1)")
+    t = b.math("DIVIDE", b.math("SUBTRACT", st.outputs["Frame"], P["inizio"], 200, 0, label="frame - inizio"),
+               dur, 400, 0, clamp=True, label="t (0-1)")
+    fc = b.n("ShaderNodeFloatCurve", 600, 0, name="PAR_velocita", label="Curva di velocita' (X tempo, Y avanzamento)")
+    fc.width = 260
     fc.inputs["Factor"].default_value = 1.0
     b.ln(t, fc.inputs["Value"])
-    p = b.math("ADD", fc.outputs[0], 0.0, 0, -900, clamp=True, label="Progresso")
-    # modo 1: scia
-    e1 = b.math("MULTIPLY", p, b.math("ADD", P["scia"], 1.0, 0, -1100), 200, -1100)
-    s1 = b.math("SUBTRACT", e1, P["scia"], 400, -1100)
-    # modo 2: disegna e cancella
-    p2 = b.math("MULTIPLY", p, 2.0, 200, -1300)
-    e2 = b.math("MINIMUM", p2, 1.0, 400, -1300)
-    s2 = b.math("MAXIMUM", b.math("SUBTRACT", p2, 1.0, 400, -1400), 0.0, 600, -1400)
+    p = b.math("ADD", fc.outputs[0], 0.0, 920, 0, clamp=True, label="Avanzamento p")
+    e1 = b.math("MULTIPLY", p, b.math("ADD", P["scia"], 1.0, 920, -200, label="1 + scia"), 1120, -200, label="Scia: End = p·(1+scia)")
+    s1 = b.math("SUBTRACT", e1, P["scia"], 1320, -200, label="Scia: Start = End - scia")
+    p2 = b.math("MULTIPLY", p, 2.0, 1120, -400, label="2p")
+    e2 = b.math("MINIMUM", p2, 1.0, 1320, -400, label="D+C: End")
+    s2 = b.math("MAXIMUM", b.math("SUBTRACT", p2, 1.0, 1320, -560, label="2p - 1"), 0.0, 1520, -560, label="D+C: Start")
 
     def iswitch(vals, x, y, label):
         nd = b.n("GeometryNodeIndexSwitch", x, y, data_type="FLOAT", label=label)
@@ -221,98 +284,141 @@ def build(ng, collection=None, mat_esterno=None, mat_interno=None):
             b._in(nd.inputs[i + 1], v)
         return nd.outputs[0]
 
-    S = b.math("ADD", iswitch([0.0, s1, s2, P["start"]], 800, -900, "Start per modo"), 0.0, 1000, -900, clamp=True, label="Start")
-    E = b.math("ADD", iswitch([p, e1, e2, P["end"]], 800, -1150, "End per modo"), 0.0, 1000, -1150, clamp=True, label="End")
-    visible = b.n("FunctionNodeCompare", 1200, -1000, data_type="FLOAT", operation="GREATER_THAN")
-    b.ln(b.math("SUBTRACT", E, S, 1200, -1150), visible.inputs[0])
+    S = b.math("ADD", iswitch([0.0, s1, s2, P["start"]], 1720, 0, "Start per modo (0/1/2/3)"), 0.0, 1920, 0, clamp=True, label="START")
+    E = b.math("ADD", iswitch([p, e1, e2, P["end"]], 1720, -300, "End per modo (0/1/2/3)"), 0.0, 1920, -300, clamp=True, label="END")
+    visible = b.n("FunctionNodeCompare", 2120, -150, data_type="FLOAT", operation="GREATER_THAN", label="Tratto visibile?")
+    b.ln(b.math("SUBTRACT", E, S, 1920, -480, label="End - Start"), visible.inputs[0])
     visible.inputs[1].default_value = 0.0005
 
-    trim = b.n("GeometryNodeTrimCurve", 1200, 800, mode="FACTOR")
-    b.ln(g, trim.inputs[0]); b.ln(S, trim.inputs[2]); b.ln(E, trim.inputs[3])
-    rs = _resample_length(b, trim.outputs["Curve"], 0.05, 1400, 800)
-    scn = b.n("GeometryNodeSetCurveNormal", 1600, 800)
+    # ================================================================ 5. TAGLIO
+    b.section("5 · TAGLIO — tiene solo il tratto tra Start ed End, ricampiona ogni 5 cm "
+              "e applica la direzione salvata come normale", 750, 800, C_CALC)
+    trim = b.n("GeometryNodeTrimCurve", 0, 0, mode="FACTOR")
+    b.ln(oriented, trim.inputs[0]); b.ln(S, trim.inputs[2]); b.ln(E, trim.inputs[3])
+    rs = b.resample_length(trim.outputs["Curve"], 0.05, 200, 0, label="Ricampiona (5 cm)")
+    scn = b.n("GeometryNodeSetCurveNormal", 400, 0)
     scn.inputs["Mode"].default_value = "Free"
     b.ln(rs, scn.inputs["Curve"])
-    b.ln(b.vmath("NORMALIZE", b.attr("FLOAT_VECTOR", A_NRM, 1400, 600), None, 1600, 600), scn.inputs["Normal"])
-    curve = scn.outputs["Curve"]
+    b.ln(b.vmath("NORMALIZE", b.attr("FLOAT_VECTOR", A_NRM, 0, -220, label="Direzione larghezza"), None, 200, -220),
+         scn.inputs["Normal"])
+    curve = b.reroute(scn.outputs["Curve"], 620, -40, label="Percorso visibile")
 
-    # ---------- profilo a tre fasce ----------
-    mid = b.math("DIVIDE", P["mid"], 100.0, -900, -300)
-    out = b.math("DIVIDE", P["outer"], 100.0, -900, -400)
-    nmid = b.math("MULTIPLY", mid, -1.0, -700, -300)
-    nout = b.math("MULTIPLY", out, -1.0, -700, -400)
+    # ================================================================ 6. PROFILO
+    b.section("6 · PROFILO — tre segmenti affiancati: laterale | centrale | laterale "
+              "(centimetri / 100 = metri)", -150, -400, C_MESH)
+    mid = b.math("DIVIDE", P["mid"], 100.0, 0, 0, label="mid (m)")
+    out = b.math("DIVIDE", P["outer"], 100.0, 0, -160, label="outer (m)")
+    nmid = b.math("MULTIPLY", mid, -1.0, 200, -320, label="-mid")
+    nout = b.math("MULTIPLY", out, -1.0, 200, -480, label="-outer")
 
     def xvec(v, x, y):
         nd = b.n("ShaderNodeCombineXYZ", x, y)
+        nd.hide = True
         b.ln(v, nd.inputs[0])
         return nd.outputs[0]
 
-    v_mid, v_out = xvec(mid, -500, -300), xvec(out, -500, -400)
-    v_nmid, v_nout = xvec(nmid, -500, -500), xvec(nout, -500, -600)
+    v_mid, v_out = xvec(mid, 400, 0), xvec(out, 400, -80)
+    v_nmid, v_nout = xvec(nmid, 400, -320), xvec(nout, 400, -400)
 
-    def line(a, c, x, y):
-        nd = b.n("GeometryNodeCurvePrimitiveLine", x, y)
+    def line(a, c, x, y, label):
+        nd = b.n("GeometryNodeCurvePrimitiveLine", x, y, label=label)
         b.ln(a, nd.inputs["Start"]); b.ln(c, nd.inputs["End"])
         return nd.outputs[0]
 
-    radius = b.n("GeometryNodeInputRadius", 1600, 400).outputs[0]
+    prof_a = line(v_mid, v_out, 600, 0, "Laterale +")
+    prof_b = line(v_nout, v_nmid, 600, -200, "Laterale -")
+    prof_c = line(v_nmid, v_mid, 600, -400, "Centrale")
 
-    def c2m(prof, x, y):
-        nd = b.n("GeometryNodeCurveToMesh", x, y)
+    # ================================================================ 7. NASTRO
+    b.section("7 · NASTRO — Curve to Mesh (scala = larghezza del punto) ed estrusione unica: "
+              "laterali spessore/20 (Esterno), centrale spessore/40 incassata a meta' (Interno)", 1600, 0, C_MESH)
+    radius = b.n("GeometryNodeInputRadius", 0, 200).outputs[0]
+
+    def c2m(prof, x, y, label):
+        nd = b.n("GeometryNodeCurveToMesh", x, y, label=label)
         b.ln(curve, nd.inputs["Curve"]); b.ln(prof, nd.inputs["Profile Curve"]); b.ln(radius, nd.inputs["Scale"])
         return nd.outputs[0]
 
-    m_a = c2m(line(v_mid, v_out, 1600, 200), 1900, 300)
-    m_b = c2m(line(v_nout, v_nmid, 1600, 100), 1900, 150)
-    m_c = c2m(line(v_nmid, v_mid, 1600, 0), 1900, 0)
-
-    s20 = b.math("DIVIDE", P["spessore"], 20.0, 1900, -200)
-    s40 = b.math("DIVIDE", P["spessore"], 40.0, 1900, -300)
-    s80 = b.math("DIVIDE", P["spessore"], 80.0, 1900, -400)
-
-    def join(socks, x, y):
-        nd = b.n("GeometryNodeJoinGeometry", x, y)
+    def join(socks, x, y, label=None):
+        nd = b.n("GeometryNodeJoinGeometry", x, y, label=label)
         for s in reversed(socks):
             b.ln(s, nd.inputs[0])
         return nd.outputs[0]
 
-    def extrude(m, scale, x, y):
-        nd = b.n("GeometryNodeExtrudeMesh", x, y, mode="FACES")
+    def extrude(m, scale, x, y, label):
+        # Individual = False: le facce vengono estruse come un'unica superficie
+        nd = b.n("GeometryNodeExtrudeMesh", x, y, mode="FACES", label=label)
+        nd.inputs["Individual"].default_value = False
         b.ln(m, nd.inputs["Mesh"]); b.ln(scale, nd.inputs["Offset Scale"])
         return nd.outputs["Mesh"]
 
-    def set_mat(m, name, mat, x, y):
-        nd = b.n("GeometryNodeSetMaterial", x, y, name=name)
+    def flip(m, x, y):
+        # il fondo e' la superficie originale: la giriamo verso l'esterno
+        nd = b.n("GeometryNodeFlipFaces", x, y, label="Fondo (girato)")
+        b.ln(m, nd.inputs["Mesh"])
+        return nd.outputs[0]
+
+    def weld(m, x, y):
+        # salda fondo e pareti: un solo corpo chiuso, niente cuciture
+        nd = b.n("GeometryNodeMergeByDistance", x, y, label="Salda")
+        nd.inputs["Distance"].default_value = 0.0001
+        b.ln(m, nd.inputs["Geometry"])
+        return nd.outputs[0]
+
+    def set_mat(m, name, mat, x, y, label):
+        nd = b.n("GeometryNodeSetMaterial", x, y, name=name, label=label)
         b.ln(m, nd.inputs["Geometry"])
         if mat is not None:
             nd.inputs["Material"].default_value = mat
         return nd.outputs[0]
 
-    lat = join([m_a, m_b], 2100, 250)
-    lat = join([extrude(lat, s20, 2300, 300), lat], 2500, 250)
-    lat = set_mat(lat, "PAR_mat_esterno", mat_esterno, 2700, 250)
+    m_a = c2m(prof_a, 0, 0, "Superficie laterale +")
+    m_b = c2m(prof_b, 0, -160, "Superficie laterale -")
+    m_c = c2m(prof_c, 0, -420, "Superficie centrale")
+    s20 = b.math("DIVIDE", P["spessore"], 20.0, 0, -620, label="spessore / 20")
+    s40 = b.math("DIVIDE", P["spessore"], 40.0, 0, -780, label="spessore / 40")
+    s80 = b.math("DIVIDE", P["spessore"], 80.0, 0, -940, label="spessore / 80")
 
-    spos = b.n("GeometryNodeSetPosition", 2100, 0)
+    lat = join([m_a, m_b], 220, -60)
+    lat = join([extrude(lat, s20, 420, 0, "Estrudi laterali"), flip(lat, 420, -200)], 640, -60, label="Chiudi fondo")
+    lat = weld(lat, 840, -60)
+    lat = set_mat(lat, "PAR_mat_esterno", mat_esterno, 1040, -60, "Materiale fasce esterne")
+
+    nrm = b.n("GeometryNodeInputNormal", 220, -620)
+    spos = b.n("GeometryNodeSetPosition", 420, -420, label="Incassa al centro")
     b.ln(m_c, spos.inputs["Geometry"])
-    b.ln(b.vmath("SCALE", b.n("GeometryNodeInputNormal", 1900, -500).outputs[0], s80, 2100, -200), spos.inputs["Offset"])
-    cen = join([extrude(spos.outputs[0], s40, 2300, 0), spos.outputs[0]], 2500, 0)
-    cen = set_mat(cen, "PAR_mat_interno", mat_interno, 2700, 0)
+    b.ln(b.vmath("SCALE", nrm.outputs[0], s80, 420, -620), spos.inputs["Offset"])
+    cen = join([extrude(spos.outputs[0], s40, 620, -420, "Estrudi centrale"), flip(spos.outputs[0], 620, -620)], 840, -420, label="Chiudi fondo")
+    cen = weld(cen, 1040, -420)
+    cen = set_mat(cen, "PAR_mat_interno", mat_interno, 1240, -420, "Materiale fascia centrale")
+    allm = join([lat, cen], 1440, -200, label="Unisci fasce")
+    swc = b.n("GeometryNodeSwitch", 1640, -100, input_type="GEOMETRY", label="Fascia centrale si/no")
+    b.ln(P["centrale"], swc.inputs["Switch"])
+    b.ln(lat, swc.inputs["False"])
+    b.ln(allm, swc.inputs["True"])
+    allm = swc.outputs[0]
 
-    allm = join([lat, cen], 2900, 150)
-    sm = b.n("GeometryNodeSetShadeSmooth", 3100, 150, domain="FACE")
+    # ================================================================ 8. FINITURA
+    b.section("8 · FINITURA — smooth con spigoli vivi oltre 30°, "
+              "nessuna geometria quando il tratto visibile e' nullo", 3750, 0, C_OUT)
+    sm = b.n("GeometryNodeSetShadeSmooth", 0, 0, domain="FACE", label="Tutto smooth")
     b.ln(allm, sm.inputs["Mesh"])
-    sharp = b.n("GeometryNodeSetShadeSmooth", 3300, 150, domain="EDGE")
+    sharp = b.n("GeometryNodeSetShadeSmooth", 200, 0, domain="EDGE", label="Spigoli vivi")
     b.ln(sm.outputs[0], sharp.inputs["Mesh"])
     sharp.inputs["Shade Smooth"].default_value = False
-    ea = b.n("GeometryNodeInputMeshEdgeAngle", 3100, -50)
-    cmp = b.n("FunctionNodeCompare", 3300, -50, data_type="FLOAT", operation="GREATER_THAN")
+    ea = b.n("GeometryNodeInputMeshEdgeAngle", 0, -220)
+    cmp = b.n("FunctionNodeCompare", 200, -220, data_type="FLOAT", operation="GREATER_THAN", label="Angolo > 30°")
     b.ln(ea.outputs["Unsigned Angle"], cmp.inputs[0])
     cmp.inputs[1].default_value = 0.524
     b.ln(cmp.outputs[0], sharp.inputs["Selection"])
-
-    sw = b.n("GeometryNodeSwitch", 3800, 0, input_type="GEOMETRY")
+    sw = b.n("GeometryNodeSwitch", 400, 0, input_type="GEOMETRY", label="Mostra se visibile")
     b.ln(visible.outputs[0], sw.inputs["Switch"])
     b.ln(sharp.outputs[0], sw.inputs["True"])
+
+    b.frame = None
+    b.ox = b.oy = 0
+    gout = b.n("NodeGroupOutput", 4500, 0)
+    b.n("NodeGroupInput", -3800, 600)
     b.ln(sw.outputs[0], gout.inputs[0])
     return ng
 
@@ -329,6 +435,8 @@ def get_param(ng, key):
         return PARAMS[key][1]
     if PARAMS[key][0] == "INT":
         return nd.integer
+    if PARAMS[key][0] == "BOOL":
+        return nd.boolean
     return nd.outputs[0].default_value
 
 
@@ -338,6 +446,8 @@ def set_param(ng, key, value):
         return
     if PARAMS[key][0] == "INT":
         nd.integer = int(value)
+    elif PARAMS[key][0] == "BOOL":
+        nd.boolean = bool(value)
     else:
         nd.outputs[0].default_value = value
 

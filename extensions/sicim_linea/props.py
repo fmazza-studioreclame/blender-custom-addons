@@ -47,6 +47,17 @@ def _set_sx(self, v):
     self.id_data.scale.x = v
 
 
+def _get_free(self):
+    return core.is_free(self.id_data)
+
+
+def _set_free(self, v):
+    core.set_free(self.id_data, v)
+    line = core.line_of_point(self.id_data, bpy.context.scene)
+    if line:
+        core.align_line(line, force=True)
+
+
 def _get_sy(self):
     return self.id_data.scale.y
 
@@ -75,6 +86,10 @@ class SICIM_LineaProps(bpy.types.PropertyGroup):
     spessore: FloatProperty(
         name="Spessore", get=_g("spessore"), set=_s("spessore"), min=0.0, soft_max=10.0,
         description="Spessore del nastro. Le fasce laterali sono spesse il doppio di quella centrale, che resta incassata al centro",
+    )
+    centrale: BoolProperty(
+        name="Fascia centrale", get=_g("centrale"), set=_s("centrale"),
+        description="Includi la fascia centrale (materiale Interno). Se disattiva restano solo le due fasce esterne, separate",
     )
     liscia: IntProperty(
         name="Liscia orientamento", get=_g("liscia"), set=_s("liscia"), min=0, soft_max=500,
@@ -112,6 +127,11 @@ class SICIM_LineaProps(bpy.types.PropertyGroup):
         name="Larghezza", get=_get_sx, set=_set_sx, min=0.0, soft_max=3.0,
         description="Larghezza del nastro in questo punto (1 = normale). Agisce anche sullo spessore delle fasce",
     )
+    direzione_libera: BoolProperty(
+        name="Direzione libera", get=_get_free, set=_set_free,
+        description=("Attivo: l'empty si ruota liberamente e il suo asse Z (la freccia) decide la direzione della linea in questo punto "
+                     "(le estremita' lo sono sempre). Disattivo: l'empty si allinea da solo alla curva e puoi solo torcerlo (R Z Z)"),
+    )
     tensione: FloatProperty(
         name="Tensione", get=_get_sy, set=_set_sy, min=0.0, soft_max=2.0,
         description="Morbidezza della curva in questo punto: 0 = spigolo vivo, 1 = curva morbida, oltre 1 = curva piu' ampia",
@@ -119,6 +139,11 @@ class SICIM_LineaProps(bpy.types.PropertyGroup):
 
 
 class SICIM_SceneProps(bpy.types.PropertyGroup):
+    allinea: BoolProperty(
+        name="Allinea punti alla curva", default=True,
+        description=("Quando sposti i punti, gli empty non liberi ruotano da soli per seguire la curva, "
+                     "conservando la torsione. Disattivalo solo per lavorare sulle rotazioni a mano"),
+    )
     mostra_numeri: BoolProperty(
         name="Mostra nomi punti", default=False,
         description="Mostra il nome di ogni punto nella viewport, per capire l'ordine lungo la linea",

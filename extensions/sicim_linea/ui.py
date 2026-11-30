@@ -55,6 +55,7 @@ class SICIM_PT_percorso(_Base, bpy.types.Panel):
         row.operator("sicim_linea.seleziona_punti", icon="RESTRICT_SELECT_OFF", text="Seleziona punti")
         row.operator("sicim_linea.mostra_punti", icon="HIDE_OFF", text="Mostra/nascondi")
         lay.prop(context.scene.sicim_linea, "mostra_numeri")
+        lay.prop(context.scene.sicim_linea, "allinea")
 
 
 class SICIM_PT_punto(_Base, bpy.types.Panel):
@@ -72,6 +73,9 @@ class SICIM_PT_punto(_Base, bpy.types.Panel):
         col = lay.column(align=True)
         col.prop(ob.sicim_linea, "larghezza")
         col.prop(ob.sicim_linea, "tensione")
+        lay.prop(ob.sicim_linea, "direzione_libera", icon="ORIENTATION_GIMBAL")
+        if ob.sicim_linea.direzione_libera:
+            lay.label(text="Ruota l'empty: la freccia (Z) e' la direzione", icon="INFO")
         lay.label(text="Torsione (attorno alla direzione di marcia)")
         row = lay.row(align=True)
         for deg in (-90, -15, 15, 90):
@@ -80,7 +84,7 @@ class SICIM_PT_punto(_Base, bpy.types.Panel):
         row = lay.row(align=True)
         row.operator("sicim_linea.inserisci", icon="ADD", text="Inserisci dopo")
         row.operator("sicim_linea.rimuovi", icon="REMOVE", text="Rimuovi")
-        lay.label(text="Sposta con G, ruota con R: la linea segue", icon="INFO")
+        lay.label(text="G sposta, R Z Z torce: la linea segue", icon="INFO")
 
 
 class SICIM_PT_forma(_Base, bpy.types.Panel):
@@ -100,6 +104,7 @@ class SICIM_PT_forma(_Base, bpy.types.Panel):
         col.prop(p, "mid")
         col.prop(p, "outer")
         col.prop(p, "spessore")
+        lay.prop(p, "centrale")
         lay.prop(p, "liscia")
         ng = core.line_group(line)
         for key, text in (("PAR_mat_esterno", "Materiale fasce esterne"), ("PAR_mat_interno", "Materiale fascia centrale")):

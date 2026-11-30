@@ -133,7 +133,7 @@ class SICIM_OT_rimuovi(bpy.types.Operator):
 class SICIM_OT_ruota(bpy.types.Operator):
     bl_idname = "sicim_linea.ruota"
     bl_label = "Torci"
-    bl_description = "Ruota i punti selezionati attorno alla direzione di marcia (asse Y dell'empty): torce il nastro in quel punto"
+    bl_description = "Ruota i punti selezionati attorno alla direzione di marcia (asse Z dell'empty, la freccia): torce il nastro in quel punto"
     bl_options = {"REGISTER", "UNDO"}
 
     angolo: FloatProperty(name="Angolo", subtype="ANGLE", default=math.radians(15))
@@ -145,7 +145,7 @@ class SICIM_OT_ruota(bpy.types.Operator):
     def execute(self, context):
         for ob in context.selected_objects:
             if ob.type == "EMPTY" and ob.sicim_linea.is_punto:
-                ob.matrix_world = ob.matrix_world @ Matrix.Rotation(self.angolo, 4, "Y")
+                ob.matrix_world = ob.matrix_world @ Matrix.Rotation(self.angolo, 4, "Z")
         return {"FINISHED"}
 
 
@@ -262,7 +262,11 @@ class SICIM_OT_aggiorna_nodi(bpy.types.Operator):
         lines = core.all_lines(context.scene) if self.tutte else [core.active_line(context)]
         lines = [l for l in lines if l]
         for line in lines:
-            nodes.rebuild_keep(core.line_group(line))
+            ng = core.line_group(line)
+            if ng.get("sicim_nodes_version", 1) < 2:
+                core.migrate_points_v2(line)
+            nodes.rebuild_keep(ng)
+            core.align_line(line, force=True)
             line.update_tag()
         self.report({"INFO"}, f"Aggiornate {len(lines)} linee")
         return {"FINISHED"}
