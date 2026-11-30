@@ -2,12 +2,15 @@
 """Logica: linee, punti (empty), generazione dalla curva, inserimento."""
 
 import bpy
+from bpy.app.handlers import persistent
 from mathutils import Matrix, Quaternion, Vector
 from mathutils.geometry import interpolate_bezier
 
 from . import nodes
 
 ROOT_COLLECTION = "SICIM_Linee"
+FREE_KEY = "sicim_dir_libera"   # proprieta' ID sull'empty: direzione libera (estremita')
+ROT_MODE = "ZXY"                # con questo ordine Euler la componente Z e' la torsione locale
 Z = Vector((0.0, 0.0, 1.0))
 X = Vector((1.0, 0.0, 0.0))
 
@@ -168,17 +171,31 @@ def curve_frames(curve_ob):
 
 
 def frame_matrix(pos, tan, width):
-    """Empty: X = larghezza del nastro, Y = direzione di marcia, Z = faccia."""
+    """Empty: X = larghezza del nastro, Z = direzione di marcia (la freccia), Y = faccia."""
+    z = tan.normalized()
     x = width.normalized()
-    y = tan.normalized()
-    x = (x - y * x.dot(y)).normalized()
-    z = x.cross(y).normalized()
+    x = (x - z * x.dot(z)).normalized()
+    y = z.cross(x).normalized()
     m = Matrix((x, y, z)).transposed().to_4x4()
     m.translation = pos
     return m
 
 
 # ---------------------------------------------------------------- punti
+
+def is_free(e):
+    return bool(e.get(FREE_KEY, False))
+
+
+def set_free(e, free):
+    """Punto a direzione libera: si ruota in ogni direzione e l'asse Z (la freccia)
+    decide la direzione della curva. Altrimenti l'addon lo allinea alla curva e
+    resta libera solo la torsione (rotazione attorno a Z)."""
+    e[FREE_KEY] = bool(free)
+    e.rotation_mode = ROT_MODE
+    e.lock_rotation = (False, False, False) if free else (True, True, False)
+    e.empty_display_type = "SINGLE_ARROW" if free else "ARROWS"
+
 
 def _new_point(line, col, name):
     e = bpy.data.objects.new(name, None)
@@ -187,7 +204,18 @@ def _new_point(line, col, name):
     e.lock_scale = (True, True, True)
     e.sicim_linea.is_punto = True
     col.objects.link(e)
+    set_free(e, False)
     return e
+
+
+def _mark_ends(pts):
+    """Le estremita' sono libere, i punti intermedi seguono la curva."""
+    for i, e in enumerate(pts):
+        if i in (0, len(pts) - 1):
+            if FREE_KEY not in e or not is_free(e):
+                set_free(e, True)
+        elif FREE_KEY not in e:
+            set_free(e, False)
 
 
 def _apply(e, mat, scale_xy):
@@ -218,6 +246,11 @@ def generate_points(line, curve_ob, keep_scale=True, keep_rotation=False):
     for e in old[len(frames):]:
         bpy.data.objects.remove(e, do_unlink=True)
     renumber(line, result)
+    for e in result[1:-1]:
+        if is_free(e) and not keep_rotation:
+            set_free(e, False)
+    _mark_ends(result)
+    align_line(line, force=True)
     return result
 
 
@@ -227,8 +260,7 @@ def _handles(pts, i):
     p = pts[i].matrix_world.translation
     prev = pts[max(i - 1, 0)].matrix_world.translation
     nxt = pts[min(i + 1, n - 1)].matrix_world.translation
-    d = nxt - prev
-    d = d.normalized() if d.length > 1e-9 else Vector((0, 0, 0))
+    d = (pts[i].matrix_world.to_3x3().col[2]).normalized()
     k = pts[i].scale.y * nodes.HANDLE_K
     return p - d * (p - prev).length * k, p + d * (nxt - p).length * k
 
@@ -249,13 +281,18 @@ def insert_after(line, ob):
     else:
         a = pts[i]
         step = (a.matrix_world.translation - pts[i - 1].matrix_world.translation).length if i > 0 else 1.0
-        y_axis = a.matrix_world.to_3x3().col[1].normalized()
+        y_axis = a.matrix_world.to_3x3().col[2].normalized()
         pos = a.matrix_world.translation + y_axis * step * 0.5
         rot = a.matrix_world.to_quaternion()
         sx, sy = a.scale.x, a.scale.y
     e.matrix_world = Matrix.LocRotScale(pos, rot, Vector((sx, sy, 1.0)))
+    if i == len(pts) - 1:
+        # nuova estremita': eredita la direzione libera, il vecchio ultimo segue la curva
+        set_free(e, True)
+        set_free(a, False)
     pts.insert(i + 1, e)
     renumber(line, pts)
+    align_line(line, force=True)
     return e
 
 
@@ -267,7 +304,108 @@ def remove_points(line, obs):
     for p in obs:
         bpy.data.objects.remove(p, do_unlink=True)
     renumber(line, keep)
+    for e in (keep[0], keep[-1]):
+        if not is_free(e):
+            set_free(e, True)
+    align_line(line, force=True)
     return True
+
+
+def migrate_points_v2(line):
+    """Linee create con la 1.0.0: la direzione era l'asse Y dell'empty, ora e' Z.
+    Ruota ogni empty di -90° sul suo X (stessa forma del nastro) e imposta
+    blocchi e direzione libera sulle estremita'."""
+    rx = Matrix.Rotation(-1.5707963267948966, 4, "X")
+    pts = points(line)
+    for e in pts:
+        q = (_rot(e).to_matrix().to_4x4() @ rx).to_quaternion()
+        _set_rot(e, q)
+        set_free(e, False)
+    _mark_ends(pts)
+
+
+# ---------------------------------------------------------------- allineamento automatico
+
+_cache = {}
+_busy = False
+
+
+def _pos(e):
+    # location e' sempre aggiornata; matrix_world lo e' solo dopo il depsgraph
+    return e.matrix_world.translation.copy() if e.parent else e.location.copy()
+
+
+def _rot(e):
+    if e.rotation_mode == "QUATERNION":
+        return e.rotation_quaternion.normalized()
+    if e.rotation_mode == "AXIS_ANGLE":
+        a = e.rotation_axis_angle
+        return Quaternion(Vector(a[1:]), a[0])
+    return e.rotation_euler.to_quaternion()
+
+
+def _set_rot(e, q):
+    if e.rotation_mode != ROT_MODE:
+        e.rotation_mode = ROT_MODE
+    e.rotation_euler = q.to_euler(ROT_MODE, e.rotation_euler)
+
+
+def auto_tangent(pts, i):
+    """Tangente che la curva avrebbe nel punto: dal precedente al successivo."""
+    n = len(pts)
+    prev = _pos(pts[max(i - 1, 0)])
+    nxt = _pos(pts[min(i + 1, n - 1)])
+    d = nxt - prev
+    return d.normalized() if d.length > 1e-9 else None
+
+
+def align_line(line, force=False):
+    """Ruota ogni punto non libero del minimo necessario perche' il suo asse Z
+    segua la curva: la torsione (rotazione attorno a Z) resta quella che hai dato.
+    Le estremita' diventano sempre a direzione libera."""
+    global _busy
+    pts = points(line)
+    key = tuple(tuple(round(c, 5) for c in _pos(p)) for p in pts)
+    if not force and _cache.get(line.name) == key:
+        return
+    _cache[line.name] = key
+    _busy = True
+    try:
+        if pts:
+            for e in (pts[0], pts[-1]):
+                if not is_free(e):
+                    set_free(e, True)
+        for i, e in enumerate(pts):
+            if is_free(e):
+                continue
+            d = auto_tangent(pts, i)
+            if d is None:
+                continue
+            if e.parent:
+                continue  # punti imparentati: non li tocchiamo
+            q = _rot(e)
+            z = q @ Vector((0.0, 0.0, 1.0))
+            if z.angle(d, 0.0) < 1e-4:
+                continue
+            _set_rot(e, z.rotation_difference(d) @ q)
+    finally:
+        _busy = False
+
+
+@persistent
+def on_depsgraph_update(scene, depsgraph):
+    if _busy:
+        return
+    props = getattr(scene, "sicim_linea", None)
+    if props is not None and not getattr(props, "allinea", True):
+        return
+    for line in all_lines(scene):
+        align_line(line)
+
+
+@persistent
+def on_load(_dummy):
+    _cache.clear()
 
 
 # ---------------------------------------------------------------- linee

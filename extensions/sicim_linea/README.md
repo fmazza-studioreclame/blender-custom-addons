@@ -13,7 +13,9 @@ Pannello: **Viewport 3D › Sidebar (N) › SICIM Linea**. Tutti i comandi hanno
    (collezione `SICIM_Linee/<linea>_Punti`).
 3. Da qui lavori sugli empty, in Object Mode:
    - **G** sposta il punto, la linea lo segue;
-   - **R Y Y** (o i pulsanti *Torsione*) torce il nastro attorno alla direzione di marcia;
+   - **R Z Z** (o i pulsanti *Torsione*) torce il nastro attorno alla direzione di marcia;
+   - gli empty si allineano da soli alla curva; il primo e l'ultimo sono **a direzione libera**
+     (freccia singola): ruotali per decidere da dove entra ed esce la linea;
    - **Larghezza** e **Tensione** si regolano dal pannello (la scala dell'empty è bloccata apposta);
    - **Inserisci dopo** / **Rimuovi** aggiungono o tolgono punti e rinumerano da soli;
    - gli empty si possono animare con i keyframe: la linea si muove con loro.
@@ -35,10 +37,23 @@ sono indipendenti. *Nuova linea* con una linea già selezionata ne copia le impo
 *Avanzate › Aggiorna nodi* ricostruisce il node group con la nuova versione conservando
 parametri, materiali e curva di velocità.
 
+## Novita'
+
+**1.1.0**
+- Nastro continuo: corretta l'estrusione che lo divideva in blocchi, fondo saldato alle pareti.
+- Niente piu' ondulazioni (risoluzione alta della Bezier prima del campionamento).
+- Gli empty si allineano da soli alla curva: resta libera solo la torsione (R Z Z).
+- Estremita' a direzione libera (freccia singola): ruotale per orientare inizio e fine della linea.
+  Casella *Direzione libera* per farlo anche su un punto intermedio.
+- Casella *Fascia centrale* per includere o escludere la fascia centrale.
+- Node group ordinato in frame commentati.
+- **Dopo l'aggiornamento** premi *Avanzate › Aggiorna nodi di tutte le linee*: le linee create con la 1.0.0
+  vengono convertite alla nuova convenzione degli empty senza cambiare forma.
+
 ## Dettagli tecnici
 
 - L'ordine dei punti lungo la linea segue il **nome** degli empty (`<linea>_P000`, `_P001`, …).
-- Convenzione dell'empty: **X** = larghezza del nastro, **Y** = direzione di marcia, **Z** = faccia.
+- Convenzione dell'empty: **X** = larghezza del nastro, **Z** = direzione di marcia (la freccia), **Y** = faccia.
   Scala X = larghezza, scala Y = tensione.
 - L'orientamento è calcolato punto per punto dagli empty (nessun Minimum Twist), quindi è
   stabile in qualsiasi direzione e muovere un punto cambia solo i tratti vicini.
