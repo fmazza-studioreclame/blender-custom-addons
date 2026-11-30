@@ -1,0 +1,16 @@
+schema_version = "1.0.0"
+
+id = "sicim_linea"
+version = "1.0.0"
+name = "SICIM Linea 3D"
+tagline = "Nastro 3D a tre fasce guidato da empty, con scorrimento animato"
+maintainer = "Studio Reclame"
+type = "add-on"
+
+website = "https://github.com/fmazza-studioreclame/blender-custom-addons"
+
+tags = ["Animation", "Geometry Nodes", "Object"]
+
+blender_version_min = "5.3.0"
+
+license = ["SPDX:GPL-3.0-or-later"]

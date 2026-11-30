@@ -1,0 +1,17 @@
+name: Verifica estensioni
+
+on:
+  pull_request:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Controllo sintassi
+        run: python -m compileall -q extensions
+      - name: Impacchetta estensioni
+        run: python tools/build_repo.py --out dist
