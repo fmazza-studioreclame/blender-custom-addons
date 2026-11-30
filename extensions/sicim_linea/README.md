@@ -9,6 +9,8 @@ Pannello: **Viewport 3D › Sidebar (N) › SICIM Linea**. Tutti i comandi hanno
 
 1. Disegna il percorso con una normale curva Bezier. Il **tilt** dei punti decide la rotazione
    iniziale del nastro, il **radius** la larghezza iniziale.
+   In alternativa **Nuova da forma** crea una spirale (raggio e passo iniziale/finale, giri),
+   una sinusoide (ampiezza iniziale/finale, frequenza, fase) o un cerchio/ellisse/arco.
 2. Seleziona la curva → **Nuova linea dalla curva**. Viene creato un empty per ogni punto di controllo
    (collezione `SICIM_Linee/<linea>_Punti`).
 3. Da qui lavori sugli empty, in Object Mode:
@@ -16,10 +18,14 @@ Pannello: **Viewport 3D › Sidebar (N) › SICIM Linea**. Tutti i comandi hanno
    - **R Z Z** (o i pulsanti *Torsione*) torce il nastro attorno alla direzione di marcia;
    - gli empty si allineano da soli alla curva; il primo e l'ultimo sono **a direzione libera**
      (freccia singola): ruotali per decidere da dove entra ed esce la linea;
-   - **Larghezza** e **Tensione** si regolano dal pannello (la scala dell'empty è bloccata apposta);
+   - **S** scala le maniglie della Bezier in quel punto (0 = spigolo, 1 = morbida, oltre = più ampia);
+     la **Larghezza** si regola dal pannello;
+   - gli empty sono in X-ray: si vedono e si selezionano anche dietro il nastro;
    - **Inserisci dopo** / **Rimuovi** aggiungono o tolgono punti e rinumerano da soli;
    - gli empty si possono animare con i keyframe: la linea si muove con loro.
-4. Se modifichi di nuovo la curva sorgente, **Rigenera punti** riposiziona gli empty
+4. **Ripristina dalla curva** riporta i punti selezionati dove sono sulla curva sorgente
+   (finché la linea ha lo stesso numero di punti della curva).
+5. Se modifichi di nuovo la curva sorgente, **Rigenera punti** riposiziona gli empty
    riusandoli in ordine (animazioni, larghezza e tensione restano; la rotazione a scelta).
 
 ## Animazione di scorrimento
@@ -39,6 +45,13 @@ parametri, materiali e curva di velocità.
 
 ## Novita'
 
+**1.2.0**
+- La scala dell'empty (tasto S) regola le maniglie della Bezier in quel punto.
+- Curve parametriche: spirale, sinusoide, cerchio/ellisse.
+- *Ripristina dalla curva* per i punti selezionati.
+- Empty in X-ray: visibili e selezionabili anche dietro il nastro.
+- Dopo l'aggiornamento: *Avanzate › Aggiorna nodi di tutte le linee* (converte da sola tensione e visualizzazione).
+
 **1.1.0**
 - Nastro continuo: corretta l'estrusione che lo divideva in blocchi, fondo saldato alle pareti.
 - Niente piu' ondulazioni (risoluzione alta della Bezier prima del campionamento).
@@ -54,6 +67,6 @@ parametri, materiali e curva di velocità.
 
 - L'ordine dei punti lungo la linea segue il **nome** degli empty (`<linea>_P000`, `_P001`, …).
 - Convenzione dell'empty: **X** = larghezza del nastro, **Z** = direzione di marcia (la freccia), **Y** = faccia.
-  Scala X = larghezza, scala Y = tensione.
+  Scala X = larghezza (dal pannello), scala Z = lunghezza maniglie (tasto S).
 - L'orientamento è calcolato punto per punto dagli empty (nessun Minimum Twist), quindi è
   stabile in qualsiasi direzione e muovere un punto cambia solo i tratti vicini.

@@ -22,6 +22,7 @@ class SICIM_PT_main(_Base, bpy.types.Panel):
 
         col = lay.column(align=True)
         col.operator("sicim_linea.nuova", icon="ADD")
+        col.operator("sicim_linea.curva_parametrica", icon="CURVE_BEZCURVE", text="Nuova da forma (spirale, onda, ellisse)")
         if not (context.active_object and context.active_object.type == "CURVE"):
             col.label(text="Seleziona una curva per creare una linea", icon="INFO")
 
@@ -84,6 +85,7 @@ class SICIM_PT_punto(_Base, bpy.types.Panel):
         row = lay.row(align=True)
         row.operator("sicim_linea.inserisci", icon="ADD", text="Inserisci dopo")
         row.operator("sicim_linea.rimuovi", icon="REMOVE", text="Rimuovi")
+        lay.operator("sicim_linea.ripristina", icon="LOOP_BACK")
         lay.label(text="G sposta, R Z Z torce: la linea segue", icon="INFO")
 
 

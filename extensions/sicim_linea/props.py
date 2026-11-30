@@ -59,11 +59,11 @@ def _set_free(self, v):
 
 
 def _get_sy(self):
-    return self.id_data.scale.y
+    return self.id_data.scale.z
 
 
 def _set_sy(self, v):
-    self.id_data.scale.y = v
+    self.id_data.scale.z = v
 
 
 class SICIM_LineaProps(bpy.types.PropertyGroup):
@@ -133,8 +133,9 @@ class SICIM_LineaProps(bpy.types.PropertyGroup):
                      "(le estremita' lo sono sempre). Disattivo: l'empty si allinea da solo alla curva e puoi solo torcerlo (R Z Z)"),
     )
     tensione: FloatProperty(
-        name="Tensione", get=_get_sy, set=_set_sy, min=0.0, soft_max=2.0,
-        description="Morbidezza della curva in questo punto: 0 = spigolo vivo, 1 = curva morbida, oltre 1 = curva piu' ampia",
+        name="Maniglie", get=_get_sy, set=_set_sy, min=0.0, soft_max=2.0,
+        description=("Lunghezza delle maniglie della curva in questo punto (= scala dell'empty, tasto S): "
+                     "0 = spigolo vivo, 1 = curva morbida, oltre 1 = curva piu' ampia"),
     )
 
 

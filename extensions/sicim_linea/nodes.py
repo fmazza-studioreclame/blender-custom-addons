@@ -10,7 +10,7 @@ direttamente, e "Aggiorna nodi" li conserva quando ricostruisce il gruppo.
 import bpy
 
 GROUP_PREFIX = "SICIM_Linea3D_"
-NODES_VERSION = 2
+NODES_VERSION = 3
 
 # chiave -> (tipo, default)
 PARAMS = {
@@ -184,7 +184,7 @@ def build(ng, collection=None, mat_esterno=None, mat_interno=None):
 
     # ================================================================ 1. PUNTI -> CURVA
     b.section("1 · PUNTI → CURVA — gli empty (ordinati per nome) diventano i punti di una Bezier. "
-              "Asse Z (freccia) = direzione della curva, asse Y = faccia, scala X = larghezza, scala Y = tensione", -2950, 1500, C_INPUT)
+              "Asse Z (freccia) = direzione della curva, asse Y = faccia, scala X = larghezza, scala Z (tasto S) = lunghezza maniglie", -2950, 1500, C_INPUT)
     ci = b.n("GeometryNodeCollectionInfo", 0, 0, name="PAR_punti", label="Empty della linea", transform_space="RELATIVE")
     ci.inputs["Separate Children"].default_value = True
     ci.inputs["Reset Children"].default_value = False
@@ -198,11 +198,11 @@ def build(ng, collection=None, mat_esterno=None, mat_interno=None):
     rvy.inputs["Vector"].default_value = (0.0, 0.0, 1.0)
     b.ln(rot.outputs["Rotation"], rvy.inputs["Rotation"])
     sc = b.n("GeometryNodeInputInstanceScale", 0, -420)
-    sep = b.n("ShaderNodeSeparateXYZ", 200, -420, label="X larghezza · Y tensione")
+    sep = b.n("ShaderNodeSeparateXYZ", 200, -420, label="X larghezza · Z maniglie")
     b.ln(sc.outputs["Scale"], sep.inputs[0])
     g = b.store(ci.outputs["Instances"], "FLOAT_VECTOR", "INSTANCE", A_UP, rv.outputs[0], 420, 0, label="Salva 'up' (faccia)")
     g = b.store(g, "FLOAT_VECTOR", "INSTANCE", A_DIR, rvy.outputs[0], 620, 0, label="Salva direzione")
-    g = b.store(g, "FLOAT", "INSTANCE", A_TENSION, sep.outputs["Y"], 820, 0, label="Salva tensione")
+    g = b.store(g, "FLOAT", "INSTANCE", A_TENSION, sep.outputs["Z"], 820, 0, label="Salva tensione")
     itp = b.n("GeometryNodeInstancesToPoints", 1020, 0, label="Empty → punti (raggio = larghezza)")
     b.ln(g, itp.inputs["Instances"])
     b.ln(sep.outputs["X"], itp.inputs["Radius"])
@@ -216,7 +216,7 @@ def build(ng, collection=None, mat_esterno=None, mat_interno=None):
 
     # ================================================================ 2. MANIGLIE
     b.section("2 · MANIGLIE — direzione = asse Z dell'empty (allineato in automatico dall'addon, libero sulle estremita'), "
-              "lunghezza = distanza × tensione × 0.39 (0 = spigolo, 1 = curva morbida)", -2950, 650, C_CALC)
+              "lunghezza = distanza × scala Z × 0.39 (0 = spigolo, 1 = curva morbida)", -2950, 650, C_CALC)
     idx = b.n("GeometryNodeInputIndex", 0, 0).outputs[0]
     pos = b.n("GeometryNodeInputPosition", 0, -120).outputs[0]
     dsz = b.n("GeometryNodeAttributeDomainSize", 0, -240, component="CURVE")
