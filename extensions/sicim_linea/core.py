@@ -201,7 +201,8 @@ def _new_point(line, col, name):
     e = bpy.data.objects.new(name, None)
     e.empty_display_type = "ARROWS"
     e.empty_display_size = 0.4
-    e.lock_scale = (True, True, True)
+    e.lock_scale = (True, True, False)  # solo Z: S scala le maniglie
+    e.show_in_front = True              # visibile e selezionabile anche dietro il nastro
     e.sicim_linea.is_punto = True
     col.objects.link(e)
     set_free(e, False)
@@ -218,9 +219,9 @@ def _mark_ends(pts):
             set_free(e, False)
 
 
-def _apply(e, mat, scale_xy):
+def _apply(e, mat, scale_xz):
     loc, rot, _ = mat.decompose()
-    e.matrix_world = Matrix.LocRotScale(loc, rot, Vector((scale_xy[0], scale_xy[1], 1.0)))
+    e.matrix_world = Matrix.LocRotScale(loc, rot, Vector((scale_xz[0], 1.0, scale_xz[1])))
 
 
 def generate_points(line, curve_ob, keep_scale=True, keep_rotation=False):
@@ -234,7 +235,7 @@ def generate_points(line, curve_ob, keep_scale=True, keep_rotation=False):
         mat = frame_matrix(pos, tan, width)
         if i < len(old):
             e = old[i]
-            sx, sy = (e.scale.x, e.scale.y) if keep_scale else (radius, 1.0)
+            sx, sy = (e.scale.x, e.scale.z) if keep_scale else (radius, 1.0)
             if keep_rotation:
                 rot = e.matrix_world.to_quaternion()
                 mat = Matrix.LocRotScale(pos, rot, Vector((1, 1, 1)))
@@ -254,6 +255,37 @@ def generate_points(line, curve_ob, keep_scale=True, keep_rotation=False):
     return result
 
 
+def can_reset(line):
+    src = line.sicim_linea.sorgente
+    if src is None or src.type != "CURVE" or not src.data.splines:
+        return False, "La linea non ha una curva sorgente"
+    sp = src.data.splines[0]
+    n = len(sp.bezier_points) if sp.type == "BEZIER" else len(sp.points)
+    if n != len(points(line)):
+        return False, f"La curva ha {n} punti, la linea {len(points(line))}: usa Rigenera punti"
+    return True, ""
+
+
+def reset_points(line, obs, reset_scale=False):
+    """Riporta gli empty indicati alla posizione/rotazione che hanno sulla curva sorgente."""
+    ok, _ = can_reset(line)
+    if not ok:
+        return 0
+    frames = curve_frames(line.sicim_linea.sorgente)
+    pts = points(line)
+    count = 0
+    for i, e in enumerate(pts):
+        if e not in obs:
+            continue
+        pos, tan, width, radius = frames[i]
+        mat = frame_matrix(pos, tan, width)
+        sx, sz = (radius, 1.0) if reset_scale else (e.scale.x, e.scale.z)
+        _apply(e, mat, (sx, sz))
+        count += 1
+    align_line(line, force=True)
+    return count
+
+
 def _handles(pts, i):
     """Maniglie destra/sinistra come le calcola il node group."""
     n = len(pts)
@@ -261,7 +293,7 @@ def _handles(pts, i):
     prev = pts[max(i - 1, 0)].matrix_world.translation
     nxt = pts[min(i + 1, n - 1)].matrix_world.translation
     d = (pts[i].matrix_world.to_3x3().col[2]).normalized()
-    k = pts[i].scale.y * nodes.HANDLE_K
+    k = pts[i].scale.z * nodes.HANDLE_K
     return p - d * (p - prev).length * k, p + d * (nxt - p).length * k
 
 
@@ -277,15 +309,15 @@ def insert_after(line, ob):
         pos = interpolate_bezier(a.matrix_world.translation, a_r, b_l, b.matrix_world.translation, 3)[1]
         rot = a.matrix_world.to_quaternion().slerp(b.matrix_world.to_quaternion(), 0.5)
         sx = (a.scale.x + b.scale.x) / 2
-        sy = (a.scale.y + b.scale.y) / 2
+        sy = (a.scale.z + b.scale.z) / 2
     else:
         a = pts[i]
         step = (a.matrix_world.translation - pts[i - 1].matrix_world.translation).length if i > 0 else 1.0
         y_axis = a.matrix_world.to_3x3().col[2].normalized()
         pos = a.matrix_world.translation + y_axis * step * 0.5
         rot = a.matrix_world.to_quaternion()
-        sx, sy = a.scale.x, a.scale.y
-    e.matrix_world = Matrix.LocRotScale(pos, rot, Vector((sx, sy, 1.0)))
+        sx, sy = a.scale.x, a.scale.z
+    e.matrix_world = Matrix.LocRotScale(pos, rot, Vector((sx, 1.0, sy)))
     if i == len(pts) - 1:
         # nuova estremita': eredita la direzione libera, il vecchio ultimo segue la curva
         set_free(e, True)
@@ -322,6 +354,16 @@ def migrate_points_v2(line):
         _set_rot(e, q)
         set_free(e, False)
     _mark_ends(pts)
+
+
+def migrate_points_v3(line):
+    """1.1.0 -> 1.2.0: le maniglie passano dalla scala Y alla scala Z dell'empty
+    (cosi' S le scala direttamente) e gli empty diventano visibili in X-ray."""
+    for e in points(line):
+        e.scale.z = e.scale.y
+        e.scale.y = 1.0
+        e.lock_scale = (True, True, False)
+        e.show_in_front = True
 
 
 # ---------------------------------------------------------------- allineamento automatico
