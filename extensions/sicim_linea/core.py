@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Logica: linee, punti (empty), generazione dalla curva, inserimento."""
 
+import math
+
 import bpy
 from bpy.app.handlers import persistent
 from mathutils import Matrix, Quaternion, Vector
@@ -104,13 +106,13 @@ def _perp(ref, t):
     return v.normalized() if v.length > 1e-6 else None
 
 
-def curve_frames(curve_ob):
+def curve_frames(curve_ob, mw=None):
     """Per ogni punto di controllo della prima spline restituisce
     (posizione, tangente, larghezza, raggio) in coordinate mondo.
     La direzione della larghezza segue la normale della curva (Minimum Twist
     o Z Up, come impostato sulla curva) ruotata del tilt del punto."""
     sp = curve_ob.data.splines[0]
-    mw = curve_ob.matrix_world
+    mw = curve_ob.matrix_world if mw is None else mw
     m3 = mw.to_3x3()
     cps = []
     if sp.type == "BEZIER":
@@ -227,6 +229,8 @@ def _apply(e, mat, scale_xz):
 def generate_points(line, curve_ob, keep_scale=True, keep_rotation=False):
     """Crea o aggiorna un empty per ogni punto di controllo della curva.
     Gli empty esistenti vengono riusati per indice (animazioni comprese)."""
+    if is_bound(line):
+        return sync_bound(line, twists(line), reset_scale=not keep_scale)
     col = line_points_collection(line)
     frames = curve_frames(curve_ob)
     old = points(line)
@@ -366,6 +370,101 @@ def migrate_points_v3(line):
         e.show_in_front = True
 
 
+# ---------------------------------------------------------------- linee vincolate a una forma parametrica
+
+def is_bound(line):
+    src = line.sicim_linea.sorgente
+    return bool(line.sicim_linea.vincolata and src is not None and src.type == "CURVE"
+                and src.sicim_forma.attiva and src.data.splines)
+
+
+def _lock_bound(e):
+    """Punto vincolato: posizione dalla forma, si puo' solo torcere (R Z Z) e scalare."""
+    e[FREE_KEY] = False
+    e.rotation_mode = ROT_MODE
+    e.lock_location = (True, True, True)
+    e.lock_rotation = (True, True, False)
+    e.empty_display_type = "ARROWS"
+
+
+def _twist_of(e, frame):
+    loc = frame.to_3x3().transposed() @ _rot(e).to_matrix()
+    x = loc.col[0]
+    return math.atan2(x.y, x.x)
+
+
+def twists(line, mw=None):
+    """Torsione di ogni empty rispetto al riferimento della curva sorgente (radianti)."""
+    src = line.sicim_linea.sorgente
+    frames = curve_frames(src, mw)
+    out = []
+    for e, (pos, tan, width, _r) in zip(points(line), frames):
+        out.append(_twist_of(e, frame_matrix(pos, tan, width)))
+    return out
+
+
+def sync_bound(line, tw, reset_scale=False):
+    """Mette gli empty sui punti della forma: posizione e direzione dalla curva,
+    torsione conservata (tw, per indice). Aggiunge o toglie empty se il numero
+    di punti della forma e' cambiato."""
+    global _busy
+    src = line.sicim_linea.sorgente
+    frames = curve_frames(src)
+    col = line_points_collection(line)
+    old = points(line)
+    result = []
+    _busy = True
+    try:
+        for i, (pos, tan, width, radius) in enumerate(frames):
+            t = tw[i] if i < len(tw) else (tw[-1] if tw else 0.0)
+            mat = frame_matrix(pos, tan, width) @ Matrix.Rotation(t, 4, "Z")
+            if i < len(old):
+                e = old[i]
+                sx, sz = (radius, 1.0) if reset_scale else (e.scale.x, e.scale.z)
+            else:
+                e = _new_point(line, col, f"__sl_new_{i:04d}")
+                prev = result[-1] if result else None
+                sx, sz = (prev.scale.x, prev.scale.z) if prev else (radius, 1.0)
+            _lock_bound(e)
+            _apply(e, mat, (sx, sz))
+            result.append(e)
+        for e in old[len(frames):]:
+            bpy.data.objects.remove(e, do_unlink=True)
+        if [e.name for e in result] != [point_name(line, i) for i in range(len(result))]:
+            renumber(line, result)
+        _bound_cache[line.name] = _matrix_key(src.matrix_world)
+    finally:
+        _busy = False
+    line.update_tag()
+    return result
+
+
+def bind(line):
+    """Vincola di nuovo la linea alla sua forma parametrica (torsioni conservate)."""
+    line.sicim_linea.vincolata = True
+    n = len(points(line))
+    tw = twists(line) if n == len(curve_frames(line.sicim_linea.sorgente)) else []
+    return sync_bound(line, tw)
+
+
+def unbind(line):
+    """Svincola la linea: gli empty tornano liberi di muoversi, la forma non li aggiorna piu'."""
+    line.sicim_linea.vincolata = False
+    pts = points(line)
+    for e in pts:
+        e.lock_location = (False, False, False)
+        set_free(e, False)
+    _mark_ends(pts)
+    align_line(line, force=True)
+
+
+_bound_cache = {}
+
+
+def _matrix_key(m):
+    return tuple(round(v, 6) for row in m for v in row)
+
+
 # ---------------------------------------------------------------- allineamento automatico
 
 _cache = {}
@@ -406,6 +505,8 @@ def align_line(line, force=False):
     segua la curva: la torsione (rotazione attorno a Z) resta quella che hai dato.
     Le estremita' diventano sempre a direzione libera."""
     global _busy
+    if is_bound(line):
+        return  # la direzione la decide la forma (sync_bound)
     pts = points(line)
     key = tuple(tuple(round(c, 5) for c in _pos(p)) for p in pts)
     if not force and _cache.get(line.name) == key:
@@ -442,17 +543,29 @@ def on_depsgraph_update(scene, depsgraph):
     if props is not None and not getattr(props, "allinea", True):
         return
     for line in all_lines(scene):
-        align_line(line)
+        if is_bound(line):
+            # la curva della forma e' stata spostata/ruotata: i punti la seguono
+            src = line.sicim_linea.sorgente
+            key = _matrix_key(src.matrix_world)
+            old = _bound_cache.get(line.name)
+            if old is not None and old != key:
+                tw = twists(line, Matrix([old[i:i + 4] for i in range(0, 16, 4)]))
+                sync_bound(line, tw)
+            _bound_cache[line.name] = key
+        else:
+            align_line(line)
 
 
 @persistent
 def on_load(_dummy):
     _cache.clear()
+    _bound_cache.clear()
 
 
 # ---------------------------------------------------------------- linee
 
-def create_line(context, curve_ob, name="SICIM_Linea"):
+def create_line(context, curve_ob, name="SICIM_Linea", vincola=None):
+    """vincola: None = vincolata se la curva e' una forma parametrica."""
     scene = context.scene
     root = _root_collection(scene)
     me = bpy.data.meshes.new(name)
@@ -460,6 +573,7 @@ def create_line(context, curve_ob, name="SICIM_Linea"):
     root.objects.link(line)
     line.sicim_linea.is_linea = True
     line.sicim_linea.sorgente = curve_ob
+    line.sicim_linea.vincolata = curve_ob.sicim_forma.attiva if vincola is None else vincola
     line.lock_location = line.lock_rotation = line.lock_scale = (True, True, True)
 
     col = bpy.data.collections.new(f"{line.name}_Punti")

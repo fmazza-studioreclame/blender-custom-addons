@@ -2,7 +2,7 @@
 import bpy
 from bpy.props import BoolProperty, EnumProperty, FloatProperty, IntProperty, PointerProperty
 
-from . import core, nodes
+from . import core, nodes, shapes
 
 
 def _g(key):
@@ -52,8 +52,10 @@ def _get_free(self):
 
 
 def _set_free(self, v):
-    core.set_free(self.id_data, v)
     line = core.line_of_point(self.id_data, bpy.context.scene)
+    if line and core.is_bound(line):
+        return
+    core.set_free(self.id_data, v)
     if line:
         core.align_line(line, force=True)
 
@@ -72,6 +74,10 @@ class SICIM_LineaProps(bpy.types.PropertyGroup):
     sorgente: PointerProperty(
         name="Curva sorgente", type=bpy.types.Object, poll=_curve_poll,
         description="Curva da cui vengono generati i punti. Modificala liberamente, poi premi 'Rigenera punti'",
+    )
+    vincolata: BoolProperty(
+        name="Vincolata alla forma", default=False, options={"HIDDEN"},
+        description="La posizione dei punti viene dai parametri della forma: gli empty si possono solo torcere",
     )
 
     # ---- forma
@@ -139,6 +145,72 @@ class SICIM_LineaProps(bpy.types.PropertyGroup):
     )
 
 
+def _rebuild(self, context):
+    if self.attiva:
+        shapes.rebuild(self.id_data)
+
+
+def _P(cls, **kw):
+    return cls(update=_rebuild, **kw)
+
+
+class SICIM_FormaProps(bpy.types.PropertyGroup):
+    """Parametri di una curva creata con 'Nuova da forma'. Restano sull'oggetto curva:
+    cambiandoli la curva si ricostruisce e le linee vincolate la seguono."""
+    attiva: BoolProperty(name="Forma parametrica", default=False, options={"HIDDEN"})
+    tipo: EnumProperty(name="Forma", update=_rebuild, items=[
+        ("SPIRALE", "Spirale", "Elica con raggio e passo che possono cambiare dall'inizio alla fine", "FORCE_VORTEX", 0),
+        ("SINUSOIDE", "Sinusoide", "Onda lungo l'asse X, con ampiezza che puo' crescere o calare", "IPO_SINE", 1),
+        ("ELLISSE", "Cerchio / ellisse", "Cerchio, ellisse o arco nel piano XY", "MESH_CIRCLE", 2),
+    ])
+    tilt: FloatProperty(
+        name="Tilt", default=90.0, soft_min=-180.0, soft_max=180.0, step=500, update=_rebuild,
+        description="Rotazione del nastro attorno al percorso, in gradi (90 = nastro disteso). Si somma alla torsione dei singoli punti",
+    )
+    # spirale
+    raggio_iniziale: _P(FloatProperty, name="Raggio iniziale", default=2.0, min=0.0, unit="LENGTH",
+                        description="Raggio della spirale al primo punto")
+    raggio_finale: _P(FloatProperty, name="Raggio finale", default=2.0, min=0.0, unit="LENGTH",
+                      description="Raggio della spirale all'ultimo punto: diverso dall'iniziale per una spirale che si apre o si chiude")
+    passo_iniziale: _P(FloatProperty, name="Passo iniziale", default=1.0, unit="LENGTH",
+                       description="Salita per giro all'inizio (0 = spirale piatta, negativo = scende)")
+    passo_finale: _P(FloatProperty, name="Passo finale", default=1.0, unit="LENGTH",
+                     description="Salita per giro alla fine: diverso dall'iniziale per una spirale che accelera o rallenta in altezza")
+    giri: _P(FloatProperty, name="Giri", default=3.0, min=0.05, soft_max=20.0, description="Numero di giri completi")
+    punti_giro: _P(IntProperty, name="Punti per giro", default=8, min=3, max=64,
+                   description="Quanti empty per ogni giro: piu' punti = forma piu' fedele ma piu' empty da gestire")
+    orario: _P(BoolProperty, name="Senso orario", default=False, description="Gira in senso orario visto dall'alto")
+    # sinusoide
+    lunghezza: _P(FloatProperty, name="Lunghezza", default=10.0, min=0.01, unit="LENGTH", description="Lunghezza totale lungo l'asse X")
+    ampiezza_iniziale: _P(FloatProperty, name="Ampiezza iniziale", default=1.0, unit="LENGTH", description="Altezza dell'onda all'inizio")
+    ampiezza_finale: _P(FloatProperty, name="Ampiezza finale", default=1.0, unit="LENGTH", description="Altezza dell'onda alla fine")
+    frequenza: _P(FloatProperty, name="Frequenza (onde)", default=2.0, min=0.05, soft_max=20.0, description="Quante onde complete sulla lunghezza")
+    fase: _P(FloatProperty, name="Fase", default=0.0, soft_min=-180.0, soft_max=180.0, description="Spostamento dell'onda, in gradi")
+    punti_onda: _P(IntProperty, name="Punti per onda", default=8, min=4, max=64, description="Quanti empty per ogni onda")
+    verticale: _P(BoolProperty, name="Onda verticale", default=False, description="L'onda sale e scende in Z invece di oscillare in Y")
+    # ellisse
+    raggio_x: _P(FloatProperty, name="Raggio X", default=3.0, min=0.0, unit="LENGTH", description="Semiasse lungo X (uguale a Raggio Y = cerchio)")
+    raggio_y: _P(FloatProperty, name="Raggio Y", default=3.0, min=0.0, unit="LENGTH", description="Semiasse lungo Y")
+    angolo_inizio: _P(FloatProperty, name="Angolo inizio", default=0.0, soft_min=-360.0, soft_max=360.0, description="Dove inizia l'arco, in gradi")
+    angolo_fine: _P(FloatProperty, name="Angolo fine", default=360.0, soft_min=-360.0, soft_max=720.0,
+                    description="Dove finisce l'arco, in gradi (360 = giro completo; oltre 360 si sovrappone)")
+    punti_ellisse: _P(IntProperty, name="Punti", default=9, min=3, max=128,
+                      description="Numero di empty sull'arco (col giro completo primo e ultimo coincidono)")
+
+    KEYS = {
+        "SPIRALE": ("raggio_iniziale", "raggio_finale", "passo_iniziale", "passo_finale", "giri", "punti_giro", "orario"),
+        "SINUSOIDE": ("lunghezza", "ampiezza_iniziale", "ampiezza_finale", "frequenza", "fase", "punti_onda", "verticale"),
+        "ELLISSE": ("raggio_x", "raggio_y", "angolo_inizio", "angolo_fine", "punti_ellisse"),
+    }
+
+    def draw(self, lay):
+        lay.prop(self, "tipo")
+        col = lay.column(align=True)
+        for k in self.KEYS[self.tipo]:
+            col.prop(self, k)
+        lay.prop(self, "tilt")
+
+
 class SICIM_SceneProps(bpy.types.PropertyGroup):
     allinea: BoolProperty(
         name="Allinea punti alla curva", default=True,
@@ -152,7 +224,7 @@ class SICIM_SceneProps(bpy.types.PropertyGroup):
     )
 
 
-classes = (SICIM_LineaProps, SICIM_SceneProps)
+classes = (SICIM_LineaProps, SICIM_FormaProps, SICIM_SceneProps)
 
 
 def register():
@@ -160,9 +232,11 @@ def register():
         bpy.utils.register_class(c)
     bpy.types.Object.sicim_linea = PointerProperty(type=SICIM_LineaProps)
     bpy.types.Scene.sicim_linea = PointerProperty(type=SICIM_SceneProps)
+    bpy.types.Object.sicim_forma = PointerProperty(type=SICIM_FormaProps)
 
 
 def unregister():
+    del bpy.types.Object.sicim_forma
     del bpy.types.Scene.sicim_linea
     del bpy.types.Object.sicim_linea
     for c in reversed(classes):

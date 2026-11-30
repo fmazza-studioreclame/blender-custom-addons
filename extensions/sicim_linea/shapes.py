@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Curve parametriche di partenza: spirale, sinusoide, ellisse.
+"""Curve parametriche: spirale, sinusoide, ellisse.
 
-Generano una normale curva Bezier (maniglie automatiche) che si puo'
-modificare a mano e poi usare con "Nuova linea dalla curva".
+I parametri restano salvati sull'oggetto curva (ob.sicim_forma): cambiandoli la
+curva si ricostruisce e le linee vincolate la seguono. Gli empty di una linea
+vincolata hanno la posizione bloccata e conservano solo la loro torsione.
 """
 
 import math
@@ -47,17 +48,55 @@ def ellipse_points(rx, ry, start_deg, end_deg, count):
                     ry * math.sin(a0 + (a1 - a0) * i / (n - 1)), 0.0)) for i in range(n)]
 
 
-def make_curve(context, name, pts, tilt_deg, location):
-    cd = bpy.data.curves.new(name, "CURVE")
-    cd.dimensions = "3D"
-    cd.twist_mode = "MINIMUM"
+NAMES = {"SPIRALE": "SICIM_Spirale", "SINUSOIDE": "SICIM_Sinusoide", "ELLISSE": "SICIM_Ellisse"}
+
+
+def points_from(f):
+    """Punti della forma descritta dalle proprieta' f (ob.sicim_forma)."""
+    if f.tipo == "SPIRALE":
+        return spiral_points(f.raggio_iniziale, f.raggio_finale, f.passo_iniziale,
+                             f.passo_finale, f.giri, f.punti_giro, f.orario)
+    if f.tipo == "SINUSOIDE":
+        return sine_points(f.lunghezza, f.ampiezza_iniziale, f.ampiezza_finale,
+                           f.frequenza, f.fase, f.punti_onda, f.verticale)
+    return ellipse_points(f.raggio_x, f.raggio_y, f.angolo_inizio, f.angolo_fine, f.punti_ellisse)
+
+
+def is_parametric(ob):
+    return ob is not None and ob.type == "CURVE" and ob.sicim_forma.attiva
+
+
+def _fill(cd, pts, tilt_deg):
+    cd.splines.clear()
     sp = cd.splines.new("BEZIER")
     sp.bezier_points.add(len(pts) - 1)
+    tilt = math.radians(tilt_deg)
     for bp, co in zip(sp.bezier_points, pts):
         bp.co = co
         bp.handle_left_type = bp.handle_right_type = "AUTO"
-        bp.tilt = math.radians(tilt_deg)
+        bp.tilt = tilt
+
+
+def make_curve(context, name, location):
+    """Curva vuota pronta per essere riempita da rebuild()."""
+    cd = bpy.data.curves.new(name, "CURVE")
+    cd.dimensions = "3D"
+    cd.twist_mode = "MINIMUM"
     ob = bpy.data.objects.new(name, cd)
     ob.location = location
     (context.collection or context.scene.collection).objects.link(ob)
+    ob.sicim_forma.attiva = True
     return ob
+
+
+def rebuild(ob):
+    """Ricostruisce la curva dai parametri e aggiorna le linee vincolate."""
+    from . import core  # import ritardato: core usa questo modulo
+    f = ob.sicim_forma
+    lines = [l for l in bpy.data.objects if core.is_line(l) and l.sicim_linea.sorgente == ob and l.sicim_linea.vincolata]
+    # torsione di ogni empty rispetto alla curva attuale, prima di cambiarla
+    twists = {l.name: core.twists(l) for l in lines}
+    _fill(ob.data, points_from(f), f.tilt)
+    ob.data.update_tag()
+    for l in lines:
+        core.sync_bound(l, twists[l.name])

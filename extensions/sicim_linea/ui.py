@@ -3,7 +3,7 @@ import math
 
 import bpy
 
-from . import core, nodes
+from . import core, nodes, shapes
 
 
 class _Base:
@@ -23,6 +23,10 @@ class SICIM_PT_main(_Base, bpy.types.Panel):
         col = lay.column(align=True)
         col.operator("sicim_linea.nuova", icon="ADD")
         col.operator("sicim_linea.curva_parametrica", icon="CURVE_BEZCURVE", text="Nuova da forma (spirale, onda, ellisse)")
+        if shapes.is_parametric(context.active_object):
+            box = lay.box()
+            box.label(text=f"Forma: {context.active_object.name}", icon="CURVE_BEZCURVE")
+            context.active_object.sicim_forma.draw(box)
         if not (context.active_object and context.active_object.type == "CURVE"):
             col.label(text="Seleziona una curva per creare una linea", icon="INFO")
 
@@ -51,7 +55,16 @@ class SICIM_PT_percorso(_Base, bpy.types.Panel):
         line = core.active_line(context)
         lay.label(text=line.name, icon="OUTLINER_OB_MESH")
         lay.prop(line.sicim_linea, "sorgente")
-        lay.operator("sicim_linea.rigenera", icon="FILE_REFRESH")
+        src = line.sicim_linea.sorgente
+        if core.is_bound(line):
+            box = lay.box()
+            box.label(text="Vincolata alla forma: i punti si torcono soltanto", icon="LOCKED")
+            src.sicim_forma.draw(box)
+            box.operator("sicim_linea.svincola", icon="UNLOCKED")
+        else:
+            if shapes.is_parametric(src):
+                lay.operator("sicim_linea.vincola", icon="LOCKED")
+            lay.operator("sicim_linea.rigenera", icon="FILE_REFRESH")
         row = lay.row(align=True)
         row.operator("sicim_linea.seleziona_punti", icon="RESTRICT_SELECT_OFF", text="Seleziona punti")
         row.operator("sicim_linea.mostra_punti", icon="HIDE_OFF", text="Mostra/nascondi")
@@ -74,19 +87,28 @@ class SICIM_PT_punto(_Base, bpy.types.Panel):
         col = lay.column(align=True)
         col.prop(ob.sicim_linea, "larghezza")
         col.prop(ob.sicim_linea, "tensione")
-        lay.prop(ob.sicim_linea, "direzione_libera", icon="ORIENTATION_GIMBAL")
-        if ob.sicim_linea.direzione_libera:
-            lay.label(text="Ruota l'empty: la freccia (Z) e' la direzione", icon="INFO")
+        line = core.line_of_point(ob, context.scene)
+        bound = core.is_bound(line)
+        if bound:
+            lay.label(text="Posizione dalla forma: solo torsione", icon="LOCKED")
+        else:
+            lay.prop(ob.sicim_linea, "direzione_libera", icon="ORIENTATION_GIMBAL")
+            if ob.sicim_linea.direzione_libera:
+                lay.label(text="Ruota l'empty: la freccia (Z) e' la direzione", icon="INFO")
         lay.label(text="Torsione (attorno alla direzione di marcia)")
         row = lay.row(align=True)
         for deg in (-90, -15, 15, 90):
             op = row.operator("sicim_linea.ruota", text=f"{deg:+d}°")
             op.angolo = math.radians(deg)
-        row = lay.row(align=True)
-        row.operator("sicim_linea.inserisci", icon="ADD", text="Inserisci dopo")
-        row.operator("sicim_linea.rimuovi", icon="REMOVE", text="Rimuovi")
-        lay.operator("sicim_linea.ripristina", icon="LOOP_BACK")
-        lay.label(text="G sposta, R Z Z torce: la linea segue", icon="INFO")
+        if not bound:
+            row = lay.row(align=True)
+            row.operator("sicim_linea.inserisci", icon="ADD", text="Inserisci dopo")
+            row.operator("sicim_linea.rimuovi", icon="REMOVE", text="Rimuovi")
+        if bound:
+            lay.operator("sicim_linea.ripristina", icon="LOOP_BACK", text="Azzera torsione")
+        else:
+            lay.operator("sicim_linea.ripristina", icon="LOOP_BACK")
+        lay.label(text="R Z Z torce il nastro" if bound else "G sposta, R Z Z torce: la linea segue", icon="INFO")
 
 
 class SICIM_PT_forma(_Base, bpy.types.Panel):
