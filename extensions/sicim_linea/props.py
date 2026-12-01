@@ -179,6 +179,15 @@ class SICIM_FormaProps(bpy.types.PropertyGroup):
     giri: _P(FloatProperty, name="Giri", default=3.0, min=0.05, soft_max=20.0, description="Numero di giri completi")
     punti_giro: _P(IntProperty, name="Punti per giro", default=8, min=3, max=64,
                    description="Quanti empty per ogni giro: piu' punti = forma piu' fedele ma piu' empty da gestire")
+    profilo: _P(FloatProperty, name="Profilo", default=1.0, min=0.1, soft_max=4.0,
+                description=("Come il raggio passa dall'iniziale al finale. 1 = cono dritto; "
+                             "oltre 1 il raggio cala in fretta alla base e piano verso la cima, per una sagoma morbida "
+                             "(circa 2 per le proporzioni del biglietto, raggi 72 / 28 / 12); sotto 1 il contrario"))
+    coda_lunghezza: _P(FloatProperty, name="Coda", default=0.0, min=0.0, soft_max=30.0, unit="LENGTH",
+                       description=("Lunghezza di un tratto d'ingresso prima del primo giro, che arriva tangente alla spirale. "
+                                    "0 = nessuna coda"))
+    coda_curva: _P(FloatProperty, name="Curva coda", default=0.0, soft_min=-180.0, soft_max=180.0,
+                   description="Quanto si piega la coda sul piano orizzontale, in gradi: 0 = dritta, valori alti = un arco ampio come nel biglietto")
     orario: _P(BoolProperty, name="Senso orario", default=False, description="Gira in senso orario visto dall'alto")
     # sinusoide
     lunghezza: _P(FloatProperty, name="Lunghezza", default=10.0, min=0.01, unit="LENGTH", description="Lunghezza totale lungo l'asse X")
@@ -198,7 +207,8 @@ class SICIM_FormaProps(bpy.types.PropertyGroup):
                       description="Numero di empty sull'arco (col giro completo primo e ultimo coincidono)")
 
     KEYS = {
-        "SPIRALE": ("raggio_iniziale", "raggio_finale", "passo_iniziale", "passo_finale", "giri", "punti_giro", "orario"),
+        "SPIRALE": ("raggio_iniziale", "raggio_finale", "profilo", "passo_iniziale", "passo_finale", "giri", "punti_giro",
+                    "orario", "coda_lunghezza", "coda_curva"),
         "SINUSOIDE": ("lunghezza", "ampiezza_iniziale", "ampiezza_finale", "frequenza", "fase", "punti_onda", "verticale"),
         "ELLISSE": ("raggio_x", "raggio_y", "angolo_inizio", "angolo_fine", "punti_ellisse"),
     }
