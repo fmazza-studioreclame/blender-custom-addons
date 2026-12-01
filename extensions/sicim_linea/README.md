@@ -49,6 +49,9 @@ parametri, materiali e curva di velocità.
 
 ## Novita'
 
+**1.4.0**
+- Spirale: *Profilo* (il raggio si stringe in modo morbido invece che a cono dritto) e *Coda* (tratto d'ingresso tangente al primo giro, con *Curva coda* per farlo ad arco).
+
 **1.3.1**
 - Funziona anche su Blender 5.2 (prima richiedeva la 5.3).
 
