@@ -37,6 +37,20 @@ Pannello: **Viewport 3D › Sidebar (N) › SICIM Linea**. Tutti i comandi hanno
 Per ogni linea: modalità (*Disegna*, *Scia*, *Disegna e cancella*, *Manuale*), fotogramma di inizio,
 durata e una **curva di velocità** (nodo Float Curve) modificabile direttamente nel pannello, con preset.
 
+## Empty all'inizio e alla fine del nastro
+
+Ogni linea ha due empty, `<linea>_Inizio` e `<linea>_Fine`, che seguono l'inizio e la fine del
+**tratto visibile** mentre il nastro scorre (in *Disegna* la Fine è la punta che disegna).
+Assi come i punti: **Z** = direzione di marcia, **X** = larghezza, **Y** = faccia.
+Pannello **Empty inizio / fine** per selezionarli.
+
+- Imparenta all'empty un oggetto (Ctrl+P › Object) o usalo come istanza di una collezione.
+- Imparenta un emettitore di particelle per una scia: l'emettitore viaggia con la testa del nastro.
+- Puoi spostarli, ruotarli e scalarli: il valore resta come offset rispetto al nastro.
+
+Funzionano con il parent *Vertex (Triangle)* su sei vertici sciolti che i nodi mettono in testa alla
+mesh (non si vedono nel render). Non cambiare il tipo di parent né i vertici.
+
 ## Più linee
 
 Ogni linea ha oggetto, collezione di punti e node group propri, quindi forma, materiali e tempi
@@ -48,6 +62,10 @@ sono indipendenti. *Nuova linea* con una linea già selezionata ne copia le impo
 parametri, materiali e curva di velocità.
 
 ## Novita'
+
+**1.5.0**
+- Empty `<linea>_Inizio` e `<linea>_Fine` che seguono le estremità del nastro mentre scorre, per imparentare oggetti o un emettitore di particelle (scia).
+- **Dopo l'aggiornamento** premi *Avanzate › Aggiorna nodi di tutte le linee*: le linee esistenti ricevono i due empty.
 
 **1.4.0**
 - Spirale: *Profilo* (il raggio si stringe in modo morbido invece che a cono dritto) e *Coda* (tratto d'ingresso tangente al primo giro, con *Curva coda* per farlo ad arco).

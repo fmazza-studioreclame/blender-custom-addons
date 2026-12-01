@@ -176,6 +176,34 @@ class SICIM_PT_animazione(_Base, bpy.types.Panel):
             row.operator("sicim_linea.preset_velocita", text=text).preset = key
 
 
+class SICIM_PT_estremi(_Base, bpy.types.Panel):
+    bl_label = "Empty inizio / fine"
+    bl_parent_id = "SICIM_PT_main"
+
+    @classmethod
+    def poll(cls, context):
+        return core.active_line(context) is not None
+
+    def draw(self, context):
+        lay = self.layout
+        line = core.active_line(context)
+        ends = core.end_empties(line)
+        if len(ends) < len(nodes.END_VERTS):
+            if core.line_group(line).get("sicim_nodes_version", 1) < nodes.NODES_VERSION:
+                lay.label(text="Linea creata con una versione precedente:", icon="INFO")
+                lay.operator("sicim_linea.aggiorna_nodi", icon="NODETREE")
+            else:
+                lay.operator("sicim_linea.estremi", icon="EMPTY_ARROWS")
+            return
+        col = lay.column(align=True)
+        for lab, e in sorted(ends.items(), key=lambda it: list(nodes.END_VERTS).index(it[0])):
+            row = col.row(align=True)
+            row.operator("sicim_linea.seleziona_estremo", text=f"{lab}: {e.name}", icon="EMPTY_ARROWS",
+                         depress=(e == context.active_object)).estremo = lab
+        lay.label(text="Seguono il nastro mentre scorre: Z = direzione di marcia.", icon="INFO")
+        lay.label(text="Imparenta qui un oggetto o un emettitore di particelle.")
+
+
 class SICIM_PT_avanzate(_Base, bpy.types.Panel):
     bl_label = "Avanzate"
     bl_parent_id = "SICIM_PT_main"
@@ -193,7 +221,7 @@ class SICIM_PT_avanzate(_Base, bpy.types.Panel):
         lay.operator("sicim_linea.elimina", icon="TRASH")
 
 
-classes = (SICIM_PT_main, SICIM_PT_percorso, SICIM_PT_punto, SICIM_PT_forma, SICIM_PT_animazione, SICIM_PT_avanzate)
+classes = (SICIM_PT_main, SICIM_PT_percorso, SICIM_PT_punto, SICIM_PT_forma, SICIM_PT_animazione, SICIM_PT_estremi, SICIM_PT_avanzate)
 
 
 def register():

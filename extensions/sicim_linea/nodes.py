@@ -10,7 +10,7 @@ direttamente, e "Aggiorna nodi" li conserva quando ricostruisce il gruppo.
 import bpy
 
 GROUP_PREFIX = "SICIM_Linea3D_"
-NODES_VERSION = 3
+NODES_VERSION = 4
 
 # chiave -> (tipo, default)
 PARAMS = {
@@ -32,6 +32,12 @@ A_UP = "sl_up"
 A_TENSION = "sl_tension"
 A_NRM = "sl_nrm"
 A_DIR = "sl_dir"
+
+# Vertici "estremi": 3 per l'inizio (indici 0-2) e 3 per la fine (3-5) del tratto
+# visibile, sempre in testa alla mesh. Gli empty <linea>_Inizio / _Fine sono
+# imparentati a questi vertici (parent Vertex 3) e seguono il nastro.
+END_VERTS = {"Inizio": (0, 1, 2), "Fine": (3, 4, 5)}
+END_SIZE = 0.01
 
 # Fattore maniglie: con tensione 1 la curva e' morbida (vicina a un arco)
 HANDLE_K = 0.39
@@ -415,11 +421,47 @@ def build(ng, collection=None, mat_esterno=None, mat_interno=None):
     b.ln(visible.outputs[0], sw.inputs["Switch"])
     b.ln(sharp.outputs[0], sw.inputs["True"])
 
+    # ================================================================ 9. ESTREMI
+    b.section("9 · ESTREMI — inizio e fine del tratto visibile: 3 vertici sciolti ciascuno (non si renderizzano), "
+              "sempre i primi della mesh. Gli empty <linea>_Inizio / _Fine vi sono imparentati e seguono il nastro", 3750, -500, C_OUT)
+    ends = []
+    for j, (fac, lab) in enumerate(((S, "Inizio"), (E, "Fine"))):
+        y0 = -j * 600
+        smp = b.n("GeometryNodeSampleCurve", 200, y0, data_type="FLOAT_VECTOR", mode="FACTOR", label=f"Campiona {lab}")
+        b.ln(oriented, smp.inputs["Curves"])
+        b.ln(fac, smp.inputs["Factor"])
+        b.ln(b.attr("FLOAT_VECTOR", A_NRM, 0, y0 - 200, label="Direzione larghezza"), smp.inputs["Value"])
+        z = b.vmath("NORMALIZE", smp.outputs["Tangent"], None, 400, y0 - 100, label="Z = direzione")
+        wdir = smp.outputs["Value"]
+        xw = b.vmath("SUBTRACT", wdir, b.vmath("SCALE", z, b.vmath("DOT_PRODUCT", wdir, z, 400, y0 - 300), 600, y0 - 300), 800, y0 - 200)
+        x = b.vmath("NORMALIZE", xw, None, 1000, y0 - 200, label="X = larghezza")
+        y = b.vmath("CROSS_PRODUCT", z, x, 1200, y0 - 200, label="Y = faccia")
+        # triangolo -X-Y, X-Y, 2Y: baricentro sul punto, primo lato lungo X, normale = Z.
+        # Il parent Vertex 3 di Blender prende X dal primo lato e Z dalla normale,
+        # quindi l'empty ha esattamente gli assi del nastro.
+        v0 = b.vmath("SCALE", b.vmath("ADD", x, y, 1200, y0 - 350), -1.0, 1400, y0 - 350, label="-X-Y")
+        v1 = b.vmath("SUBTRACT", x, y, 1400, y0 - 450, label="X-Y")
+        v2 = b.vmath("SCALE", y, 2.0, 1400, y0 - 550, label="2Y")
+        isw = b.n("GeometryNodeIndexSwitch", 1600, y0 - 150, data_type="VECTOR", label="Triangolo (baricentro = punto)")
+        while len(isw.index_switch_items) < 3:
+            isw.index_switch_items.new()
+        b.ln(b.n("GeometryNodeInputIndex", 1400, y0 - 100).outputs[0], isw.inputs["Index"])
+        for k, v in enumerate((v0, v1, v2)):
+            b.ln(v, isw.inputs[k + 1])
+        posv = b.vmath("ADD", smp.outputs["Position"], b.vmath("SCALE", isw.outputs[0], END_SIZE, 1800, y0 - 150), 2000, y0, label=f"Posizione {lab}")
+        pts = b.n("GeometryNodePoints", 2200, y0, label=f"Vertici {lab}")
+        pts.inputs["Count"].default_value = 3
+        b.ln(posv, pts.inputs["Position"])
+        ptv = b.n("GeometryNodePointsToVertices", 2400, y0)
+        b.ln(pts.outputs[0], ptv.inputs["Points"])
+        ends.append(ptv.outputs[0])
+    final = join(ends + [sw.outputs[0]], 2650, 0, label="Estremi per primi, poi il nastro")
+
     b.frame = None
     b.ox = b.oy = 0
-    gout = b.n("NodeGroupOutput", 4500, 0)
+    gout = b.n("NodeGroupOutput", 6700, 0)
     b.n("NodeGroupInput", -3800, 600)
-    b.ln(sw.outputs[0], gout.inputs[0])
+    b.ln(final, gout.inputs[0])
     return ng
 
 
