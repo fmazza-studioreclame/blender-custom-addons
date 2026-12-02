@@ -41,7 +41,7 @@ durata e una **curva di velocità** (nodo Float Curve) modificabile direttamente
 
 Ogni linea ha due empty, `<linea>_Inizio` e `<linea>_Fine`, che seguono l'inizio e la fine del
 **tratto visibile** mentre il nastro scorre (in *Disegna* la Fine è la punta che disegna).
-Assi come i punti: **Z** = direzione di marcia, **X** = larghezza, **Y** = faccia.
+Sono **sferici**, per distinguerli dai punti. Assi come i punti: **Z** = direzione di marcia, **X** = larghezza, **Y** = faccia.
 Pannello **Empty inizio / fine** per selezionarli.
 
 - Imparenta all'empty un oggetto (Ctrl+P › Object) o usalo come istanza di una collezione.
@@ -62,6 +62,9 @@ sono indipendenti. *Nuova linea* con una linea già selezionata ne copia le impo
 parametri, materiali e curva di velocità.
 
 ## Novita'
+
+**1.5.1**
+- Gli empty *Inizio* / *Fine* sono sferici, per non confonderli con i punti della linea (quelli dei file già fatti si convertono da soli all'apertura).
 
 **1.5.0**
 - Empty `<linea>_Inizio` e `<linea>_Fine` che seguono le estremità del nastro mentre scorre, per imparentare oggetti o un emettitore di particelle (scia).

@@ -562,11 +562,21 @@ def on_depsgraph_update(scene, depsgraph):
 def on_load(_dummy):
     _cache.clear()
     _bound_cache.clear()
+    _update_end_display()
 
 
 # ---------------------------------------------------------------- empty agli estremi
 
 END_KEY = "sicim_estremo"   # proprieta' ID sull'empty: "Inizio" o "Fine"
+# sfera: non si confondono con i punti della linea (a tre assi / freccia)
+END_DISPLAY = "SPHERE"
+END_SIZE = 0.15
+
+
+def _update_end_display():
+    for o in bpy.data.objects:
+        if o.type == "EMPTY" and o.get(END_KEY) in nodes.END_VERTS and o.empty_display_type == "ARROWS":
+            o.empty_display_type = END_DISPLAY
 
 
 def end_empties(line):
@@ -586,8 +596,8 @@ def ensure_end_empties(line):
         e = have.get(lab)
         if e is None:
             e = bpy.data.objects.new(f"{line.name}_{lab}", None)
-            e.empty_display_type = "ARROWS"
-            e.empty_display_size = 0.3
+            e.empty_display_type = END_DISPLAY
+            e.empty_display_size = END_SIZE
             e.show_in_front = True
             e[END_KEY] = lab
             for c in cols:
@@ -595,6 +605,8 @@ def ensure_end_empties(line):
             e.parent = line
             e.location = (0.0, 0.0, 0.0)
             e.rotation_euler = (0.0, 0.0, 0.0)
+        if e.empty_display_type == "ARROWS":  # 1.5.0 li creava a tre assi
+            e.empty_display_type = END_DISPLAY
         e.parent_type = "VERTEX_3"
         e.parent_vertices = verts
         # indici della mesh finale (generata dai nodi), non di quella originale (vuota)
