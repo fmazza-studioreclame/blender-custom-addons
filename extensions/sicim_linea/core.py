@@ -59,6 +59,8 @@ def active_line(context):
     ob = context.active_object
     if is_line(ob):
         return ob
+    if ob is not None and ob.get(END_KEY) and is_line(ob.parent):
+        return ob.parent
     return line_of_point(ob, context.scene)
 
 
@@ -562,6 +564,46 @@ def on_load(_dummy):
     _bound_cache.clear()
 
 
+# ---------------------------------------------------------------- empty agli estremi
+
+END_KEY = "sicim_estremo"   # proprieta' ID sull'empty: "Inizio" o "Fine"
+
+
+def end_empties(line):
+    """{'Inizio': empty, 'Fine': empty} (solo quelli esistenti)."""
+    return {o[END_KEY]: o for o in line.children if o.type == "EMPTY" and o.get(END_KEY) in nodes.END_VERTS}
+
+
+def ensure_end_empties(line):
+    """Crea (o ricollega) gli empty all'inizio e alla fine del tratto visibile del nastro.
+    Sono imparentati ai vertici "estremi" del node group (Vertex 3): seguono posizione
+    e orientamento del nastro mentre scorre (X = larghezza, Y = faccia, Z = direzione di marcia).
+    Non stanno nella collezione dei punti, quindi non cambiano la forma della linea."""
+    have = end_empties(line)
+    cols = line.users_collection or (bpy.context.scene.collection,)
+    out = {}
+    for lab, verts in nodes.END_VERTS.items():
+        e = have.get(lab)
+        if e is None:
+            e = bpy.data.objects.new(f"{line.name}_{lab}", None)
+            e.empty_display_type = "ARROWS"
+            e.empty_display_size = 0.3
+            e.show_in_front = True
+            e[END_KEY] = lab
+            for c in cols:
+                c.objects.link(e)
+            e.parent = line
+            e.location = (0.0, 0.0, 0.0)
+            e.rotation_euler = (0.0, 0.0, 0.0)
+        e.parent_type = "VERTEX_3"
+        e.parent_vertices = verts
+        # indici della mesh finale (generata dai nodi), non di quella originale (vuota)
+        e.use_parent_final_indices = True
+        e.matrix_parent_inverse = Matrix.Identity(4)
+        out[lab] = e
+    return out
+
+
 # ---------------------------------------------------------------- linee
 
 def create_line(context, curve_ob, name="SICIM_Linea", vincola=None):
@@ -589,6 +631,7 @@ def create_line(context, curve_ob, name="SICIM_Linea", vincola=None):
     line.data.materials.append(inte)
 
     generate_points(line, curve_ob, keep_scale=False)
+    ensure_end_empties(line)
     return line
 
 
@@ -599,6 +642,8 @@ def duplicate_settings(src, dst):
 def delete_line(line):
     col = line_points_collection(line)
     ng = line_group(line)
+    for e in end_empties(line).values():
+        bpy.data.objects.remove(e, do_unlink=True)
     if col:
         for o in list(col.objects):
             bpy.data.objects.remove(o, do_unlink=True)

@@ -379,6 +379,46 @@ class SICIM_OT_elimina_linea(bpy.types.Operator):
         return {"FINISHED"}
 
 
+class SICIM_OT_estremi(bpy.types.Operator):
+    bl_idname = "sicim_linea.estremi"
+    bl_label = "Crea empty inizio / fine"
+    bl_description = ("Crea gli empty <linea>_Inizio e <linea>_Fine, che seguono l'inizio e la fine del nastro mentre scorre. "
+                      "Usali per imparentare un oggetto o un emettitore di particelle (scia). Se esistono gia', li ricollega")
+    bl_options = {"REGISTER", "UNDO"}
+
+    def execute(self, context):
+        line = _line_or_report(self, context)
+        if not line:
+            return {"CANCELLED"}
+        ng = core.line_group(line)
+        if ng.get("sicim_nodes_version", 1) < nodes.NODES_VERSION:
+            self.report({"ERROR"}, "Premi prima Avanzate > Aggiorna nodi")
+            return {"CANCELLED"}
+        core.ensure_end_empties(line)
+        return {"FINISHED"}
+
+
+class SICIM_OT_seleziona_estremo(bpy.types.Operator):
+    bl_idname = "sicim_linea.seleziona_estremo"
+    bl_label = "Seleziona empty"
+    bl_description = "Seleziona l'empty che segue questa estremita' del nastro"
+    bl_options = {"REGISTER", "UNDO"}
+
+    estremo: StringProperty()
+
+    def execute(self, context):
+        line = _line_or_report(self, context)
+        e = core.end_empties(line).get(self.estremo) if line else None
+        if e is None:
+            return {"CANCELLED"}
+        for ob in context.selected_objects:
+            ob.select_set(False)
+        e.hide_set(False)
+        e.select_set(True)
+        context.view_layer.objects.active = e
+        return {"FINISHED"}
+
+
 class SICIM_OT_preset_velocita(bpy.types.Operator):
     bl_idname = "sicim_linea.preset_velocita"
     bl_label = "Preset velocita'"
@@ -422,6 +462,7 @@ class SICIM_OT_aggiorna_nodi(bpy.types.Operator):
             if ver < 3:
                 core.migrate_points_v3(line)
             nodes.rebuild_keep(ng)
+            core.ensure_end_empties(line)
             core.align_line(line, force=True)
             line.update_tag()
         self.report({"INFO"}, f"Aggiornate {len(lines)} linee")
@@ -431,7 +472,7 @@ class SICIM_OT_aggiorna_nodi(bpy.types.Operator):
 classes = (
     SICIM_OT_nuova_linea, SICIM_OT_curva_parametrica, SICIM_OT_svincola, SICIM_OT_vincola, SICIM_OT_ripristina, SICIM_OT_rigenera, SICIM_OT_inserisci, SICIM_OT_rimuovi, SICIM_OT_ruota,
     SICIM_OT_seleziona_punti, SICIM_OT_mostra_punti, SICIM_OT_seleziona_linea, SICIM_OT_elimina_linea,
-    SICIM_OT_preset_velocita, SICIM_OT_aggiorna_nodi,
+    SICIM_OT_preset_velocita, SICIM_OT_aggiorna_nodi, SICIM_OT_estremi, SICIM_OT_seleziona_estremo,
 )
 
 
