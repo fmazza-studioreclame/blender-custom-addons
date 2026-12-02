@@ -193,12 +193,12 @@ class SICIM_PT_estremi(_Base, bpy.types.Panel):
                 lay.label(text="Linea creata con una versione precedente:", icon="INFO")
                 lay.operator("sicim_linea.aggiorna_nodi", icon="NODETREE")
             else:
-                lay.operator("sicim_linea.estremi", icon="EMPTY_ARROWS")
+                lay.operator("sicim_linea.estremi", icon="MESH_UVSPHERE")
             return
         col = lay.column(align=True)
         for lab, e in sorted(ends.items(), key=lambda it: list(nodes.END_VERTS).index(it[0])):
             row = col.row(align=True)
-            row.operator("sicim_linea.seleziona_estremo", text=f"{lab}: {e.name}", icon="EMPTY_ARROWS",
+            row.operator("sicim_linea.seleziona_estremo", text=f"{lab}: {e.name}", icon="MESH_UVSPHERE",
                          depress=(e == context.active_object)).estremo = lab
         lay.label(text="Seguono il nastro mentre scorre: Z = direzione di marcia.", icon="INFO")
         lay.label(text="Imparenta qui un oggetto o un emettitore di particelle.")
